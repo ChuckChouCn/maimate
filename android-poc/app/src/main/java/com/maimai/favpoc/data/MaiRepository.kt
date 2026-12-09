@@ -1193,6 +1193,28 @@ class MaiRepository(context: Context) {
         }
     }
 
+    suspend fun saveImaginaryPlan(plan: ImaginaryPlan) = writeMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val db = helper.writableDatabase
+            val existing = ImaginaryB50Engine.parsePlans(readSettings(db)[SETTING_IMAGINARY_PLANS])
+                .filterNot { it.id == plan.id }
+            val updated = (listOf(plan.copy(updatedAt = nowIso())) + existing)
+                .sortedByDescending { it.updatedAt }
+            putSettingBlocking(db, SETTING_IMAGINARY_PLANS, ImaginaryB50Engine.encodePlans(updated))
+            _settings.value = readSettings(db)
+        }
+    }
+
+    suspend fun deleteImaginaryPlan(planId: String) = writeMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val db = helper.writableDatabase
+            val updated = ImaginaryB50Engine.parsePlans(readSettings(db)[SETTING_IMAGINARY_PLANS])
+                .filterNot { it.id == planId }
+            putSettingBlocking(db, SETTING_IMAGINARY_PLANS, ImaginaryB50Engine.encodePlans(updated))
+            _settings.value = readSettings(db)
+        }
+    }
+
     suspend fun setChartPreference(
         songId: Int,
         type: ChartType,

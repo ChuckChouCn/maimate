@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -231,13 +232,25 @@ class UpdateController(context: Context) {
             .build()
     }
 
+    private val metadataClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
     private val _uiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
 
     private val _availableRelease = MutableStateFlow<RemoteRelease?>(null)
     val availableRelease: StateFlow<RemoteRelease?> = _availableRelease.asStateFlow()
 
+    private val _checkedUpToDate = MutableStateFlow(false)
+    val checkedUpToDate: StateFlow<Boolean> = _checkedUpToDate.asStateFlow()
+
     private var startupChecked = false
+    private var checkJob: Job? = null
     private var downloadJob: Job? = null
 
     fun checkOnStartup(ignoredVersion: String?) {
@@ -246,47 +259,81 @@ class UpdateController(context: Context) {
         checkForUpdate(manual = false, ignoredVersion = ignoredVersion)
     }
 
+    /**
+     * 若已有待更新版本则直接弹出更新弹窗；否则发起一次手动检查。
+     */
+    fun openOrCheckForUpdate() {
+        val current = _uiState.value
+        if (current is UpdateUiState.Checking || current is UpdateUiState.Downloading) return
+        val cached = _availableRelease.value
+        if (cached != null) {
+            _uiState.value = UpdateUiState.Available(release = cached, isManual = true)
+            return
+        }
+        checkForUpdate(manual = true)
+    }
+
     fun checkForUpdate(manual: Boolean, ignoredVersion: String? = null) {
         val current = _uiState.value
         if (current is UpdateUiState.Checking || current is UpdateUiState.Downloading) return
+        if (!manual && checkJob?.isActive == true) return
         if (manual) {
+            checkJob?.cancel()
             _uiState.value = UpdateUiState.Checking
         }
 
-        scope.launch {
-            val info = PlatformActions.appInfo(appContext)
-            val result = withContext(Dispatchers.IO) { fetchLatestRelease() }
-            result.onSuccess { release ->
-                val newer = isNewerRelease(
-                    remoteCode = release.versionCode,
-                    remoteName = release.versionName,
-                    localCode = info.versionCode,
-                    localName = info.versionName,
-                )
-                if (newer) {
-                    _availableRelease.value = release
-                    val isIgnored = !manual && ignoredVersion == release.versionName
-                    if (!isIgnored) {
-                        _uiState.value = UpdateUiState.Available(release = release, isManual = manual)
-                    } else if (manual) {
-                        _uiState.value = UpdateUiState.Available(release = release, isManual = true)
-                    }
-                } else {
-                    _availableRelease.value = null
-                    if (manual) {
-                        _uiState.value = UpdateUiState.UpToDate(info.versionName)
-                    }
-                }
-            }.onFailure { err ->
-                LogBus.log("[update] 检查更新失败: ${err.message}")
-                if (manual) {
-                    _uiState.value = UpdateUiState.Error(
-                        release = null,
-                        source = null,
-                        message = err.message ?: "检查更新失败，请稍后重试",
+        val job = scope.launch {
+            try {
+                val info = PlatformActions.appInfo(appContext)
+                val result = withContext(Dispatchers.IO) { fetchLatestRelease() }
+                ensureActive()
+                result.onSuccess { release ->
+                    val newer = isNewerRelease(
+                        remoteCode = release.versionCode,
+                        remoteName = release.versionName,
+                        localCode = info.versionCode,
+                        localName = info.versionName,
                     )
+                    if (newer) {
+                        _availableRelease.value = release
+                        _checkedUpToDate.value = false
+                        val isIgnored = !manual && ignoredVersion == release.versionName
+                        if (!isIgnored) {
+                            _uiState.value = UpdateUiState.Available(release = release, isManual = manual)
+                        }
+                    } else {
+                        _availableRelease.value = null
+                        _checkedUpToDate.value = true
+                        if (manual) {
+                            _uiState.value = UpdateUiState.UpToDate(info.versionName)
+                        }
+                    }
+                }.onFailure { err ->
+                    if (!isActive) return@onFailure
+                    LogBus.log("[update] 检查更新失败: ${err.message}")
+                    if (manual) {
+                        _uiState.value = UpdateUiState.Error(
+                            release = null,
+                            source = null,
+                            message = err.message ?: "检查更新失败，请稍后重试",
+                        )
+                    }
                 }
+            } catch (e: CancellationException) {
+                if (manual && _uiState.value is UpdateUiState.Checking) {
+                    _uiState.value = UpdateUiState.Idle
+                }
+                throw e
             }
+        }
+        checkJob = job
+    }
+
+    fun cancelCheck() {
+        checkJob?.cancel()
+        checkJob = null
+        if (_uiState.value is UpdateUiState.Checking) {
+            _uiState.value = UpdateUiState.Idle
         }
     }
 
@@ -425,7 +472,7 @@ class UpdateController(context: Context) {
                 .header("Cache-Control", "no-cache")
                 .header("Accept", "application/json")
                 .build()
-            client.newCall(req).execute().use { resp ->
+            metadataClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("R2 清单 HTTP ${resp.code}")
                 val body = resp.body?.string().orEmpty()
                 parseRemoteRelease(body) ?: error("R2 版本清单解析失败")
@@ -439,7 +486,7 @@ class UpdateController(context: Context) {
             .header("User-Agent", UPDATER_USER_AGENT)
             .header("Accept", "application/vnd.github+json")
             .build()
-        client.newCall(ghReq).execute().use { resp ->
+        metadataClient.newCall(ghReq).execute().use { resp ->
             if (!resp.isSuccessful) {
                 error("检查更新失败：R2(${r2Attempt.exceptionOrNull()?.message}) / GitHub(HTTP ${resp.code})")
             }
@@ -524,6 +571,7 @@ class UpdateController(context: Context) {
     }
 
     fun close() {
+        checkJob?.cancel()
         downloadJob?.cancel()
         scope.cancel()
     }

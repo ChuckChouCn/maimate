@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -72,18 +73,61 @@ fun AppUpdateHost(
     }
 
     LaunchedEffect(uiState) {
-        if (uiState is UpdateUiState.UpToDate) {
-            val current = (uiState as UpdateUiState.UpToDate).currentVersion
+        val state = uiState
+        if (state is UpdateUiState.UpToDate) {
             updater.dismissDialog()
-            snackbar.showSnackbar("当前已是最新版本 v$current")
+            // 在独立协程里展示 Snackbar，避免 dismissDialog() 改变 uiState 后取消 LaunchedEffect。
+            scope.launch {
+                snackbar.currentSnackbarData?.dismiss()
+                snackbar.showSnackbar("当前已是最新版本 v${state.currentVersion}")
+            }
         }
     }
 
     when (val state = uiState) {
         UpdateUiState.Idle,
-        UpdateUiState.Checking,
         is UpdateUiState.UpToDate,
         -> Unit
+
+        UpdateUiState.Checking -> {
+            AlertDialog(
+                onDismissRequest = { updater.cancelCheck() },
+                containerColor = Color.White,
+                shape = RoundedCornerShape(24.dp),
+                tonalElevation = 0.dp,
+                title = {
+                    Text(
+                        "正在检查更新",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = InkText,
+                    )
+                },
+                text = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            color = Pink,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Text(
+                            "正在获取最新版本信息…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SubText,
+                        )
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { updater.cancelCheck() }) {
+                        Text("取消", color = Muted, fontWeight = FontWeight.Bold)
+                    }
+                },
+            )
+        }
 
         is UpdateUiState.Available -> {
             val release = state.release

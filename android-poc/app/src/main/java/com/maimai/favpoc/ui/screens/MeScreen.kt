@@ -9,6 +9,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,24 +29,28 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -130,27 +135,22 @@ enum class ProfileSheet {
 @Composable
 fun ProfileDrawerContent(
     viewModel: AppViewModel,
-    songs: List<Song>,
-    slots: List<SlotRow>,
-    playlists: List<PlaylistRow>,
+    scores: List<ScoreRow>,
     prober: ProberRow?,
     latestSnapshot: SnapshotRow?,
     onClose: () -> Unit,
     onOpenSheet: (ProfileSheet) -> Unit,
-    onRequestClearAll: () -> Unit,
+    onOpenB50: (String) -> Unit,
+    onOpenSkillAnalysis: () -> Unit,
+    onOpenSync: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val repo = viewModel.repo
     val context = LocalContext.current
-    val snackbar = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()
     val settings by repo.settings.collectAsStateWithLifecycle()
-    val snapshotCount by repo.snapshotCount.collectAsStateWithLifecycle()
-    val appInfo = remember { PlatformActions.appInfo(context) }
     val availableUpdate by viewModel.updater.availableRelease.collectAsStateWithLifecycle()
-    val updateUiState by viewModel.updater.uiState.collectAsStateWithLifecycle()
-    val checkingUpdate = updateUiState is UpdateUiState.Checking
 
-    var catalogLoading by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf(PlatformActions.emptyPreflight()) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -164,369 +164,311 @@ fun ProfileDrawerContent(
 
     val playerName = prober?.nickname?.ifBlank { prober.playerName }.orEmpty()
     val tokenConfigured = !settings["lxnsToken"].isNullOrBlank()
+    val permissionsReady = status.caInstalled && status.notificationsGranted
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Surface2)
-            .navigationBarsPadding(),
+            .background(SurfaceWhite),
     ) {
-        // Full-bleed banner + floating profile card ----------------------
-        Box(modifier = Modifier.fillMaxWidth()) {
-            val bannerSrc = MaiAssets.lxnsPlate(prober?.plateId) ?: MaiAssets.namePlate(prober?.rating)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(240.dp)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                Pink.copy(alpha = 0.24f),
-                                Violet.copy(alpha = 0.20f),
-                                Sky.copy(alpha = 0.24f),
-                            ),
-                        ),
-                    ),
-            ) {
-                AsyncImage(
-                    model = bannerSrc,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                    alpha = 0.46f,
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.26f),
-                                0.40f to Color.Transparent,
-                                0.74f to Surface2.copy(alpha = 0.72f),
-                                1f to Surface2,
-                            ),
-                        ),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "mai搭子",
-                            color = Color.White,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 0.6.sp,
-                        )
-                        Text(
-                            "舞萌 DX 搭子",
-                            color = Color.White.copy(alpha = 0.72f),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.88f))
-                            .clickable(onClick = onClose),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = "关闭侧边栏",
-                            tint = InkText,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 168.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(SurfaceWhite)
-                    .padding(horizontal = 18.dp, vertical = 18.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PlayerAvatar(
-                        iconId = prober?.iconId,
-                        name = playerName,
-                        size = 70.dp,
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                playerName.ifBlank { "mai搭子" },
-                                color = InkText,
-                                fontSize = 21.sp,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = (-0.2).sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            if (prober != null) {
-                                Spacer(Modifier.width(8.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (prober.provider == "official") Pink.copy(alpha = 0.12f)
-                                            else Violet.copy(alpha = 0.12f),
-                                        )
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                ) {
-                                    Text(
-                                        if (prober.provider == "official") "官方" else "落雪",
-                                        color = if (prober.provider == "official") Pink else Violet,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        if (prober != null) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    "DX Rating",
-                                    color = Muted,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.4.sp,
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "${prober.rating}",
-                                    color = InkText,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Black,
-                                )
-                            }
-                        } else {
-                            Text(
-                                "尚未绑定 · 在首页扫码同步成绩",
-                                color = Muted,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Surface2)
-                        .padding(vertical = 12.dp),
-                ) {
-                    DrawerMiniStat("曲库", "${songs.size}", Modifier.weight(1f))
-                    DrawerMiniStat("歌单", "${playlists.size}", Modifier.weight(1f))
-                    DrawerMiniStat("收藏夹", "${slots.size}/30", Modifier.weight(1f))
-                }
-            }
-        }
-
-        // Menu ------------------------------------------------------------
         Column(
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(top = 18.dp, bottom = 8.dp),
+                .verticalScroll(rememberScrollState()),
         ) {
-            DrawerSectionLabel("云端与同步")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(SurfaceWhite),
-            ) {
-                DrawerMenuRow(
-                    icon = Icons.Rounded.Cloud,
-                    iconColor = Violet,
-                    title = "绑定落雪",
-                    subtitle = if (tokenConfigured) "已绑定 · 成绩与名片可云端备份" else "绑定个人密钥，成绩与名片可云端备份",
-                    onClick = {
-                        onClose()
-                        onOpenSheet(ProfileSheet.LXNS)
-                    },
-                )
-                DrawerDivider()
-                DrawerMenuRow(
-                    icon = Icons.Rounded.Refresh,
-                    iconColor = Teal,
-                    title = "更新曲库",
-                    subtitle = settings["catalogUpdatedAt"]?.let { "上次 ${formatDate(it)}" } ?: "当前使用内置曲库",
-                    trailing = if (catalogLoading) {
-                        {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                color = Pink,
-                                strokeWidth = 2.dp,
+            // App-branded hero banner + rounded overlapping personal header ----
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(216.dp)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    Sky.copy(alpha = 0.24f),
+                                    Violet.copy(alpha = 0.16f),
+                                    Pink.copy(alpha = 0.22f),
+                                ),
+                            ),
+                        ),
+                ) {
+                    AsyncImage(
+                        model = MaiAssets.SIDEBAR_HERO,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Black.copy(alpha = 0.08f),
+                                    0.60f to Color.Transparent,
+                                    1f to SurfaceWhite.copy(alpha = 0.24f),
+                                ),
+                            ),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.80f))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(listOf(Pink, Violet))),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "mai搭子",
+                                color = InkText,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.3.sp,
                             )
                         }
-                    } else null,
-                    onClick = {
-                        if (!catalogLoading) {
-                            scope.launch {
-                                catalogLoading = true
-                                val result = repo.refreshCatalog()
-                                catalogLoading = false
-                                result.fold(
-                                    onSuccess = { count -> snackbar.showSnackbar("曲库已更新：$count 首") },
-                                    onFailure = { err -> snackbar.showSnackbar(err.message ?: "刷新曲库失败") },
+                        Spacer(Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.80f))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                                .clickable(onClick = onClose),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "关闭侧边栏",
+                                tint = InkText.copy(alpha = 0.82f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 172.dp)
+                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                        .background(SurfaceWhite)
+                        .padding(horizontal = 20.dp)
+                        .padding(top = 18.dp, bottom = 14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PlayerAvatar(
+                            iconId = prober?.iconId,
+                            name = playerName,
+                            size = 54.dp,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    playerName.ifBlank { "未绑定玩家" },
+                                    color = InkText,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (prober != null) {
+                                    Spacer(Modifier.width(7.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (prober.provider == "official") Pink.copy(alpha = 0.11f)
+                                                else Violet.copy(alpha = 0.11f),
+                                            )
+                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            if (prober.provider == "official") "官方" else "落雪",
+                                            color = if (prober.provider == "official") Pink else Violet,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(3.dp))
+                            if (prober != null) {
+                                Text(
+                                    "DX Rating ${prober.rating} · B35 ${prober.b35Sum} / B15 ${prober.b15Sum}",
+                                    color = SubText,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                Text(
+                                    "点击右侧扫码同步官方成绩",
+                                    color = Muted,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
                                 )
                             }
                         }
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Surface2)
+                                .clickable {
+                                    onClose()
+                                    onOpenSheet(ProfileSheet.QR_SYNC)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Outlined.QrCode2,
+                                contentDescription = "扫码更新",
+                                tint = InkText.copy(alpha = 0.78f),
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "扫码",
+                                color = InkText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .height(0.6.dp)
+                    .background(Line.copy(alpha = 0.06f)),
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            // Personal menu items -----------------------------------------------
+            DrawerCompactRow(
+                icon = Icons.Outlined.WorkspacePremium,
+                iconTint = Pink,
+                title = "我的 B50",
+                trailingText = prober?.let { "Rating ${it.rating}" } ?: "未同步",
+                onClick = {
+                    onClose()
+                    onOpenB50("all")
+                },
+            )
+            DrawerCompactRow(
+                icon = Icons.Outlined.Insights,
+                iconTint = Violet,
+                title = "底力分析",
+                trailingText = if (scores.isNotEmpty()) "${scores.size} 条成绩" else "暂无数据",
+                onClick = {
+                    onClose()
+                    onOpenSkillAnalysis()
+                },
+            )
+            DrawerCompactRow(
+                icon = Icons.Outlined.QrCodeScanner,
+                iconTint = Sky,
+                title = "官方成绩同步",
+                trailingText = latestSnapshot?.let { "上次 ${formatDate(it.createdAt)}" } ?: "微信扫码",
+                onClick = {
+                    onClose()
+                    onOpenSheet(ProfileSheet.QR_SYNC)
+                },
+            )
+            DrawerCompactRow(
+                icon = Icons.Outlined.CloudQueue,
+                iconTint = Teal,
+                title = "落雪云端账号",
+                trailingText = if (tokenConfigured) "已绑定" else "未绑定",
+                trailingColor = if (tokenConfigured) Teal else Muted,
+                onClick = {
+                    onClose()
+                    onOpenSheet(ProfileSheet.LXNS)
+                },
+            )
+            DrawerCompactRow(
+                icon = Icons.Outlined.Sync,
+                iconTint = Orange,
+                title = "写回微信收藏",
+                trailingText = "同步至公众号",
+                onClick = {
+                    onClose()
+                    onOpenSync()
+                },
+            )
+
+            Spacer(Modifier.height(12.dp))
+        }
+
+        // Fixed QQ-style bottom bar --------------------------------------------
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(SurfaceWhite)
+                .navigationBarsPadding(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.6.dp)
+                    .background(Line.copy(alpha = 0.07f)),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DrawerBottomAction(
+                    icon = Icons.Outlined.Settings,
+                    label = "设置",
+                    badgeColor = if (availableUpdate != null) Pink else null,
+                    onClick = {
+                        onClose()
+                        onOpenSettings()
                     },
                 )
-                DrawerDivider()
-                DrawerMenuRow(
-                    icon = Icons.Rounded.Security,
-                    iconColor = Sky,
-                    title = "权限准备",
-                    subtitle = if (status.caInstalled && status.notificationsGranted) {
-                        "证书与权限已就绪"
-                    } else {
-                        "微信写入所需的证书与通知权限"
-                    },
+                DrawerBottomAction(
+                    icon = Icons.Outlined.VerifiedUser,
+                    label = "权限",
+                    badgeColor = if (permissionsReady) Teal else Orange,
                     onClick = {
                         onClose()
                         onOpenSheet(ProfileSheet.SYNC_PREP)
                     },
                 )
-            }
-
-            Spacer(Modifier.height(6.dp))
-            DrawerSectionLabel("数据管理")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(SurfaceWhite),
-            ) {
-                DrawerMenuRow(
-                    icon = Icons.Rounded.Save,
-                    iconColor = Orange,
-                    title = "备份与恢复",
-                    subtitle = "导出 / 导入 JSON · 快照 $snapshotCount 条",
-                    onClick = {
-                        onClose()
-                        onOpenSheet(ProfileSheet.BACKUP)
-                    },
-                )
-                DrawerDivider()
-                DrawerMenuRow(
-                    icon = Icons.Rounded.FileUpload,
-                    iconColor = Teal,
-                    title = "导出日志",
-                    subtitle = "打包诊断日志到下载目录",
-                    onClick = {
-                        scope.launch {
-                            val msg = withContext(Dispatchers.IO) { PlatformActions.exportLogs(context) }
-                            onClose()
-                            snackbar.showSnackbar(msg)
-                        }
-                    },
-                )
-                DrawerDivider()
-                DrawerMenuRow(
-                    icon = Icons.Rounded.Delete,
-                    iconColor = Danger,
-                    title = "清除数据",
-                    titleColor = Danger,
-                    subtitle = "删除本机成绩、歌单、收藏夹与设置",
-                    onClick = {
-                        onClose()
-                        onRequestClearAll()
-                    },
-                )
-            }
-
-            Spacer(Modifier.height(6.dp))
-            DrawerSectionLabel("设置")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(SurfaceWhite),
-            ) {
-                DrawerMenuRow(
-                    icon = Icons.Rounded.SystemUpdate,
-                    iconColor = if (availableUpdate != null) Pink else Sky,
-                    title = "检查更新",
-                    subtitle = when {
-                        checkingUpdate -> "正在检查新版本…"
-                        availableUpdate != null -> "发现新版本 v${availableUpdate!!.versionName}，点击更新"
-                        else -> "当前版本 v${appInfo.versionName}"
-                    },
-                    trailing = when {
-                        checkingUpdate -> {
-                            {
-                                CircularProgressIndicator(
-                                    color = Pink,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                        availableUpdate != null -> {
-                            {
-                                Text(
-                                    "有新版",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Black,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(Pink)
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                )
-                            }
-                        }
-                        else -> null
-                    },
-                    onClick = {
-                        onClose()
-                        viewModel.updater.checkForUpdate(manual = true)
-                    },
-                )
-                DrawerDivider()
-                DrawerMenuRow(
-                    icon = Icons.Rounded.AutoAwesome,
-                    iconColor = Pink,
-                    title = "关于 mai搭子",
-                    subtitle = "版本 ${appInfo.versionName}",
+                DrawerBottomAction(
+                    icon = Icons.Outlined.Info,
+                    label = "关于",
                     onClick = {
                         onClose()
                         onOpenSheet(ProfileSheet.ABOUT)
                     },
-                )
-            }
-
-            if (latestSnapshot != null) {
-                Text(
-                    "上次同步 ${formatDate(latestSnapshot.createdAt)}",
-                    color = Muted,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 8.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
         }
@@ -1054,7 +996,7 @@ fun ProfileSheetsHost(
             enabled = !checkingUpdate,
             onClick = {
                 onDismissSheet()
-                viewModel.updater.checkForUpdate(manual = true)
+                viewModel.updater.openOrCheckForUpdate()
             },
         )
     }
@@ -1107,92 +1049,96 @@ private fun decodeQrFromUri(context: Context, uri: Uri): String? {
 }
 
 @Composable
-private fun DrawerMiniStat(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            value,
-            color = InkText,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = (-0.3).sp,
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(label, color = Muted, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun DrawerSectionLabel(text: String) {
-    Text(
-        text,
-        color = Muted,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.ExtraBold,
-        letterSpacing = 0.5.sp,
-        modifier = Modifier.padding(start = 6.dp, top = 3.dp, bottom = 1.dp),
-    )
-}
-
-@Composable
-private fun DrawerDivider() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 72.dp, end = 18.dp)
-            .height(0.6.dp)
-            .background(Line.copy(alpha = 0.07f)),
-    )
-}
-
-@Composable
-private fun DrawerMenuRow(
+private fun DrawerCompactRow(
     icon: ImageVector,
-    iconColor: Color,
+    iconTint: Color,
     title: String,
-    subtitle: String,
-    titleColor: Color = InkText,
-    trailing: (@Composable () -> Unit)? = null,
+    trailingText: String? = null,
+    trailingColor: Color = Muted,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 13.dp),
+            .padding(horizontal = 22.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(iconColor.copy(alpha = 0.13f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(20.dp))
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
-            Spacer(Modifier.height(1.dp))
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(15.dp))
+        Text(
+            title,
+            color = InkText,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!trailingText.isNullOrBlank()) {
+            Spacer(Modifier.width(8.dp))
             Text(
-                subtitle,
-                color = Muted,
-                fontSize = 11.5.sp,
+                trailingText,
+                color = trailingColor,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (trailing != null) {
-            trailing()
-        } else {
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = Muted.copy(alpha = 0.42f),
+            modifier = Modifier.size(17.dp),
+        )
+    }
+}
+
+@Composable
+private fun DrawerBottomAction(
+    icon: ImageVector,
+    label: String,
+    badgeColor: Color? = null,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box {
             Icon(
-                Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = Muted.copy(alpha = 0.55f),
-                modifier = Modifier.size(18.dp),
+                icon,
+                contentDescription = label,
+                tint = InkText.copy(alpha = 0.84f),
+                modifier = Modifier.size(21.dp),
             )
+            if (badgeColor != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(badgeColor),
+                )
+            }
         }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            label,
+            color = SubText,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 

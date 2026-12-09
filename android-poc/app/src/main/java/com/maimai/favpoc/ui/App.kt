@@ -27,9 +27,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material.icons.rounded.HomeRepairService
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
@@ -81,6 +81,7 @@ import com.maimai.favpoc.ui.screens.ProfileDrawerContent
 import com.maimai.favpoc.ui.screens.ProfileSheet
 import com.maimai.favpoc.ui.screens.ProfileSheetsHost
 import com.maimai.favpoc.ui.screens.SelectedChart
+import com.maimai.favpoc.ui.screens.SettingsScreen
 import com.maimai.favpoc.ui.screens.SkillAnalysisScreen
 import com.maimai.favpoc.ui.screens.SongDetailRequest
 import com.maimai.favpoc.ui.screens.SongDetailSheet
@@ -98,8 +99,8 @@ import kotlinx.coroutines.launch
 enum class TabKey(val label: String, val icon: ImageVector) {
     HOME("首页", Icons.Rounded.Home),
     LIBRARY("曲库", Icons.Rounded.Search),
-    PLAYLISTS("歌单", Icons.Rounded.QueueMusic),
-    WORKBOX("工作箱", Icons.Rounded.Widgets),
+    PLAYLISTS("歌单", Icons.AutoMirrored.Rounded.QueueMusic),
+    WORKBOX("工具箱", Icons.Rounded.HomeRepairService),
 }
 
 @Composable
@@ -228,6 +229,7 @@ private fun MainShell(viewModel: AppViewModel) {
     var b50Open by rememberSaveable { mutableStateOf(false) }
     var b50Filter by rememberSaveable { mutableStateOf("all") }
     var skillAnalysisOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
 
     val stateHolder = rememberSaveableStateHolder()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -253,18 +255,25 @@ private fun MainShell(viewModel: AppViewModel) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Surface2),
+                    .background(SurfaceWhite),
             ) {
                 ProfileDrawerContent(
                     viewModel = viewModel,
-                    songs = songs,
-                    slots = slots,
-                    playlists = playlists,
+                    scores = scores,
                     prober = prober,
                     latestSnapshot = latestSnapshot,
                     onClose = { scope.launch { drawerState.close() } },
                     onOpenSheet = { activeProfileSheet = it },
-                    onRequestClearAll = { clearAllOpen = true },
+                    onOpenB50 = { filter ->
+                        b50Filter = filter
+                        b50Open = true
+                    },
+                    onOpenSkillAnalysis = { skillAnalysisOpen = true },
+                    onOpenSync = {
+                        syncMode = "push"
+                        syncOpen = true
+                    },
+                    onOpenSettings = { settingsOpen = true },
                 )
             }
         },
@@ -417,17 +426,24 @@ private fun MainShell(viewModel: AppViewModel) {
                                 },
                             )
                             TabKey.WORKBOX -> WorkboxScreen(
-                                slots = slots,
-                                favoritePlaylist = favoritePlaylist,
-                                latestSnapshot = latestSnapshot,
-                                onOpenSync = {
-                                    syncMode = "push"
-                                    syncOpen = true
+                                repo = repo,
+                                songs = songs,
+                                scores = scores,
+                                prober = prober,
+                                playlists = playlists,
+                                chartTags = chartTags,
+                                onOpenSong = { song ->
+                                    detailRequest = SongDetailRequest(song = song)
                                 },
-                                onOpenQrSync = { activeProfileSheet = ProfileSheet.QR_SYNC },
-                                onOpenProfileSheet = { activeProfileSheet = it },
-                                onOpenFavorites = {
-                                    playlistFocusId = favoritePlaylist?.id
+                                onOpenSongChart = { song, chartType, levelIndex, targetAchievement ->
+                                    detailRequest = SongDetailRequest(
+                                        song = song,
+                                        initialChart = SelectedChart(chartType, levelIndex),
+                                        initialTarget = targetAchievement,
+                                    )
+                                },
+                                onOpenPlaylist = { id ->
+                                    playlistFocusId = id
                                     playlistNavRequest++
                                     tab = TabKey.PLAYLISTS
                                 },
@@ -437,6 +453,17 @@ private fun MainShell(viewModel: AppViewModel) {
                 }
             }
         }
+    }
+
+    if (settingsOpen) {
+        SettingsScreen(
+            viewModel = viewModel,
+            songs = songs,
+            latestSnapshot = latestSnapshot,
+            onOpenSheet = { activeProfileSheet = it },
+            onRequestClearAll = { clearAllOpen = true },
+            onClose = { settingsOpen = false },
+        )
     }
 
     ProfileSheetsHost(

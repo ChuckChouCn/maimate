@@ -7,6 +7,7 @@ package com.maimai.favpoc.data
 object MaiAssets {
     private const val BASE = "file:///android_asset/mai"
     const val BG = "$BASE/bg/magical.webp"
+    const val SIDEBAR_HERO = "$BASE/bg/sidebar_hero.webp"
 
     private val RATING_PLATES = listOf(
         16000 to "rainbow_extreme_1",
