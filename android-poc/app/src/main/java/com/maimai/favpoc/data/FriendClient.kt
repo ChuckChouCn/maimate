@@ -1,10 +1,13 @@
 package com.maimai.favpoc.data
 
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.time.Instant
@@ -18,8 +21,17 @@ object FriendClient {
     const val DEFAULT_PROXY_BASE = "https://lxns.chuckchou.me"
     private const val UA = "maimate/0.4 (friend-lookup)"
 
+    // 优先走 IPv4，避免国内双栈移动网络在 Cloudflare IPv6 路由卡死导致 15s 超时。
+    private val ipv4FirstDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> =
+            Dns.SYSTEM.lookup(hostname).sortedBy { addr ->
+                if (addr is Inet4Address) 0 else 1
+            }
+    }
+
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
+        .dns(ipv4FirstDns)
+        .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
