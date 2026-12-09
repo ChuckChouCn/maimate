@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mai搭子 legacy migration</title>
+</head>
+<body>
+<script>
+(function () {
+  function send(obj) {
+    try {
+      MaiMateMigration.deliver(JSON.stringify(obj));
+    } catch (e) {
+      // The native side may already have timed out and detached the bridge.
+    }
+  }
+
+  if (!window.indexedDB) {
+    send({ ok: false, error: 'no indexedDB' });
+    return;
+  }
+
+  var sent = false;
+  function finish(obj) {
+    if (sent) return;
+    sent = true;
+    send(obj);
+  }
+
+  function read(db) {
+    var names = ['settings', 'playlists', 'playlistItems', 'slots', 'scores', 'prober', 'snapshots'];
+    var out = {};
+    var left = names.length;
+
+    function done() {
+      if (left > 0) return;
+      try { db.close(); } catch (e) {}
+      finish({ ok: true, exists: true, data: out });
+    }
+
+    names.forEach(function (name) {
+      if (!db.objectStoreNames.contains(name)) {
+        out[name] = [];
+        left -= 1;
+        done();
+        return;
+      }
+      var request;
+      try {
+        request = db.transaction(name, 'readonly').objectStore(name).getAll();
+      } catch (e) {
+        out[name] = [];
+        left -= 1;
+        done();
+        return;
+      }
+      request.onsuccess = function () {
+        out[name] = request.result || [];
+        left -= 1;
+        done();
+      };
+      request.onerror = function () {
+        out[name] = [];
+        left -= 1;
+        done();
+      };
+    });
+  }
+
+  function openDb() {
+    var request;
+    try {
+      request = indexedDB.open('maimate');
+    } catch (e) {
+      finish({ ok: false, error: String(e) });
+      return;
+    }
+    request.onerror = function () {
+      finish({ ok: false, error: (request.error && request.error.message) || 'open failed' });
+    };
+    request.onblocked = function () {
+      finish({ ok: false, error: 'blocked' });
+    };
+    request.onsuccess = function () {
+      read(request.result);
+    };
+  }
+
+  // indexedDB.databases() lets us avoid creating an empty "maimate" DB on a
+  // fresh install. Older WebViews fall back to opening the DB directly.
+  if (indexedDB.databases) {
+    indexedDB.databases().then(function (list) {
+      var found = !list || list.some(function (entry) { return entry.name === 'maimate'; });
+      if (list && !found) {
+        finish({ ok: true, exists: false });
+      } else {
+        openDb();
+      }
+    }).catch(openDb);
+  } else {
+    openDb();
+  }
+})();
+</script>
+</body>
+</html>

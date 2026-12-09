@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": false,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "paths": {
+      "@lxns-network/maimai-chart-engine": ["./vendor/maimai-chart-engine/src/index.ts"]
+    }
+  },
+  "include": ["src", "vendor/maimai-chart-engine/src"]
+}

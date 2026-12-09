@@ -1,0 +1,25 @@
+# Node (legacy)
+node_modules/
+dist/
+*.log
+*.tsbuildinfo
+.env
+.env.*
+
+# Android
+android-poc/.gradle/
+android-poc/app/build/
+android-poc/build/
+android-poc/local.properties
+
+# Signing keys never belong in the repository
+*.jks
+*.keystore
+android-poc/keystore/
+
+# This is a private repository: arcade artwork and source assets are tracked.
+# Do not publish or redistribute them; see docs/STREET_ASSETS.md.
+
+# OS
+.DS_Store
+Thumbs.db
