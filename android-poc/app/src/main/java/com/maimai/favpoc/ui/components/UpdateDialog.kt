@@ -377,7 +377,7 @@ fun AppUpdateHost(
                                 onClick = { updater.startDownload(release, altSource) },
                             ) {
                                 Text(
-                                    if (altSource == UpdateDownloadSource.CLOUDFLARE_R2) "改用 R2 下载" else "改用 GitHub",
+                                    if (altSource == UpdateDownloadSource.CLOUDFLARE_R2) "改用国内网络下载" else "改用 GitHub 下载",
                                     color = Sky,
                                     fontWeight = FontWeight.Black,
                                 )

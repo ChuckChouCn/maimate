@@ -44,12 +44,12 @@ enum class UpdateDownloadSource(
     val subtitle: String,
 ) {
     GITHUB_RELEASE(
-        title = "从 GitHub Release 下载",
-        subtitle = "适合已开启代理 / 海外网络",
+        title = "GitHub 直接下载",
+        subtitle = "直连 GitHub 官方发布源，适合已开启代理或海外网络",
     ),
     CLOUDFLARE_R2(
-        title = "从 Cloudflare R2 下载",
-        subtitle = "国内直连源，适合无梯子环境",
+        title = "国内网络下载",
+        subtitle = "国内加速节点直连，无需代理即可稳定下载",
     ),
 }
 

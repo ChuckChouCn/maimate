@@ -56,6 +56,10 @@ object MaiAssets {
 
     fun lxnsPlate(plateId: Int?): String? = plateId?.let { "$LXNS_ASSETS/plate/$it.png" }
 
+    // ID 1~3 为「默认 / 随机选择」占位项，非具体背景画作，回退到本地默认头图。
+    fun lxnsFrame(frameId: Int?): String? =
+        frameId?.takeIf { it > 3 }?.let { "$LXNS_ASSETS/frame/$it.png" }
+
     fun courseBadge(rank: Int?): String? {
         val value = rank ?: return null
         val id = value.coerceIn(0, 23)
