@@ -76,6 +76,9 @@ class MaiRepository(context: Context) {
     private val _chartTags = MutableStateFlow(ChartTagCatalog.EMPTY)
     val chartTags: StateFlow<ChartTagCatalog> = _chartTags.asStateFlow()
 
+    private val _friends = MutableStateFlow<List<FriendRow>>(emptyList())
+    val friends: StateFlow<List<FriendRow>> = _friends.asStateFlow()
+
     @Volatile
     private var initInFlight = false
 
@@ -250,6 +253,7 @@ class MaiRepository(context: Context) {
         _prober.value = readProber(db)
         _settings.value = readSettings(db)
         _chartTags.value = ChartTagStore.load(appContext)
+        _friends.value = readFriends(db)
         refreshSnapshotState(db)
     }
 
@@ -1142,6 +1146,94 @@ class MaiRepository(context: Context) {
     }
 
     // ------------------------------------------------------------------
+    // Friends (via Worker proxy)
+    // ------------------------------------------------------------------
+
+    suspend fun lookupFriend(query: String, isQq: Boolean): Result<FriendRow> =
+        withContext(Dispatchers.IO) {
+            try {
+                val digits = query.trim().toLongOrNull()
+                    ?: return@withContext Result.failure(
+                        IllegalArgumentException(if (isQq) "请输入纯数字 QQ 号" else "请输入纯数字好友码"),
+                    )
+                val row = if (isQq) {
+                    FriendClient.fetchPlayerByQq(digits)
+                } else {
+                    FriendClient.fetchPlayerByFriendCode(digits)
+                }
+                Result.success(row)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun saveFriend(friend: FriendRow): FriendRow = writeMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val db = helper.writableDatabase
+            val existing = readFriends(db).firstOrNull { it.friendCode == friend.friendCode }
+            val merged = friend.copy(
+                alias = friend.alias.ifBlank { existing?.alias.orEmpty() },
+                updatedAt = nowIso(),
+            )
+            insertFriend(db, merged)
+            _friends.value = readFriends(db)
+            merged
+        }
+    }
+
+    suspend fun updateFriendAlias(friendCode: Long, alias: String) = writeMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val db = helper.writableDatabase
+            db.update(
+                "friends",
+                ContentValues().apply {
+                    put("alias", alias.trim())
+                    put("updated_at", nowIso())
+                },
+                "friend_code = ?",
+                arrayOf(friendCode.toString()),
+            )
+            _friends.value = readFriends(db)
+        }
+    }
+
+    suspend fun removeFriend(friendCode: Long) = writeMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val db = helper.writableDatabase
+            db.delete("friends", "friend_code = ?", arrayOf(friendCode.toString()))
+            _friends.value = readFriends(db)
+        }
+    }
+
+    suspend fun refreshFriendProfile(friendCode: Long): Result<FriendRow> =
+        withContext(Dispatchers.IO) {
+            try {
+                val fresh = FriendClient.fetchPlayerByFriendCode(friendCode)
+                Result.success(saveFriend(fresh))
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun fetchFriendBests(friendCode: Long): Result<FriendBestsResult> =
+        withContext(Dispatchers.IO) {
+            try {
+                Result.success(FriendClient.fetchBests(friendCode, _songs.value))
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun fetchFriendHistory(friendCode: Long): Result<List<FriendHistoryItem>> =
+        withContext(Dispatchers.IO) {
+            try {
+                Result.success(FriendClient.fetchScoreHistory(friendCode))
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    // ------------------------------------------------------------------
     // Snapshots
     // ------------------------------------------------------------------
 
@@ -1264,6 +1356,7 @@ class MaiRepository(context: Context) {
             .put("scores", JSONArray(readScores(db).map { it.toJson() }))
             .put("prober", readProber(db)?.toJson() ?: JSONObject.NULL)
             .put("snapshots", JSONArray(readSnapshots(db).map { it.toJson() }))
+            .put("friends", JSONArray(readFriends(db).map { it.toJson() }))
     }
 
     suspend fun restoreBackup(payload: JSONObject): Result<Unit> = writeMutex.withLock {
@@ -1283,6 +1376,7 @@ class MaiRepository(context: Context) {
                         "scores",
                         "prober",
                         "snapshots",
+                        "friends",
                     ).forEach { db.delete(it, null, null) }
 
                     payload.optJSONObject("settings")?.let { settings ->
@@ -1305,6 +1399,7 @@ class MaiRepository(context: Context) {
                             snapshotValues(snapshot.copy(status = snapshot.status.ifBlank { "committed" })),
                         )
                     }
+                    forEachObject(payload.optJSONArray("friends")) { insertFriend(db, friendFromJson(it)) }
                     db.setTransactionSuccessful()
                 } finally {
                     db.endTransaction()
@@ -1330,6 +1425,7 @@ class MaiRepository(context: Context) {
                     "scores",
                     "prober",
                     "settings",
+                    "friends",
                 ).forEach { db.delete(it, null, null) }
                 db.setTransactionSuccessful()
             } finally {
@@ -1341,6 +1437,7 @@ class MaiRepository(context: Context) {
             _scores.value = emptyList()
             _prober.value = null
             _settings.value = emptyMap()
+            _friends.value = emptyList()
             _latestSnapshot.value = null
             _latestCommittedSnapshot.value = null
             _snapshotCount.value = 0
@@ -1526,6 +1623,33 @@ class MaiRepository(context: Context) {
         return map
     }
 
+    private fun readFriends(db: SQLiteDatabase): List<FriendRow> {
+        val list = ArrayList<FriendRow>()
+        db.rawQuery("SELECT * FROM friends ORDER BY updated_at DESC, rating DESC", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                list.add(
+                    FriendRow(
+                        friendCode = cursor.getLong(cursor.getColumnIndexOrThrow("friend_code")),
+                        alias = cursor.getString(cursor.getColumnIndexOrThrow("alias")).orEmpty(),
+                        name = cursor.getString(cursor.getColumnIndexOrThrow("name")).orEmpty(),
+                        rating = cursor.getInt(cursor.getColumnIndexOrThrow("rating")),
+                        iconId = cursor.getIntOrNull(cursor.getColumnIndexOrThrow("icon_id")),
+                        plateId = cursor.getIntOrNull(cursor.getColumnIndexOrThrow("plate_id")),
+                        frameId = cursor.getIntOrNull(cursor.getColumnIndexOrThrow("frame_id")),
+                        courseRank = cursor.getIntOrNull(cursor.getColumnIndexOrThrow("course_rank")),
+                        classRank = cursor.getIntOrNull(cursor.getColumnIndexOrThrow("class_rank")),
+                        trophyName = cursor.getStringOrNull(cursor.getColumnIndexOrThrow("trophy_name")),
+                        trophyColor = cursor.getStringOrNull(cursor.getColumnIndexOrThrow("trophy_color")),
+                        star = cursor.getIntOrNull(cursor.getColumnIndexOrThrow("star")),
+                        uploadTime = cursor.getStringOrNull(cursor.getColumnIndexOrThrow("upload_time")),
+                        updatedAt = cursor.getString(cursor.getColumnIndexOrThrow("updated_at")).orEmpty(),
+                    ),
+                )
+            }
+        }
+        return list
+    }
+
     private fun getSettingBlocking(db: SQLiteDatabase, key: String): String? {
         db.rawQuery("SELECT value FROM settings WHERE key = ?", arrayOf(key)).use { cursor ->
             return if (cursor.moveToFirst()) cursor.getString(0) else null
@@ -1662,6 +1786,30 @@ class MaiRepository(context: Context) {
                 putNullable("trophy_name", prober.trophyName)
                 putNullable("trophy_color", prober.trophyColor)
                 putNullable("star", prober.star)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    private fun insertFriend(db: SQLiteDatabase, friend: FriendRow) {
+        db.insertWithOnConflict(
+            "friends",
+            null,
+            ContentValues().apply {
+                put("friend_code", friend.friendCode)
+                put("alias", friend.alias)
+                put("name", friend.name)
+                put("rating", friend.rating)
+                putNullable("icon_id", friend.iconId)
+                putNullable("plate_id", friend.plateId)
+                putNullable("frame_id", friend.frameId)
+                putNullable("course_rank", friend.courseRank)
+                putNullable("class_rank", friend.classRank)
+                putNullable("trophy_name", friend.trophyName)
+                putNullable("trophy_color", friend.trophyColor)
+                putNullable("star", friend.star)
+                putNullable("upload_time", friend.uploadTime)
+                put("updated_at", friend.updatedAt.ifBlank { nowIso() })
             },
             SQLiteDatabase.CONFLICT_REPLACE,
         )

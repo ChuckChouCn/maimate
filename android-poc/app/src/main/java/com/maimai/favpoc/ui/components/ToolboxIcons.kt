@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material3.Icon
@@ -33,6 +34,7 @@ enum class ToolboxIconKind {
     IMAGINARY_B50,
     RATING_CALC,
     RANDOM_SONG,
+    FRIENDS,
 }
 
 private data class ToolboxIconSpec(
@@ -46,6 +48,7 @@ private fun iconSpec(kind: ToolboxIconKind): ToolboxIconSpec = when (kind) {
     ToolboxIconKind.IMAGINARY_B50 -> ToolboxIconSpec(Icons.Rounded.GridView, Violet)
     ToolboxIconKind.RATING_CALC -> ToolboxIconSpec(Icons.Rounded.Calculate, Orange)
     ToolboxIconKind.RANDOM_SONG -> ToolboxIconSpec(Icons.Rounded.Casino, Sky)
+    ToolboxIconKind.FRIENDS -> ToolboxIconSpec(Icons.Rounded.Group, Pink)
 }
 
 /**

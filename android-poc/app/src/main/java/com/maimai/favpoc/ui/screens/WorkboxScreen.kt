@@ -58,6 +58,7 @@ private enum class ToolboxPage {
     IMAGINARY_B50,
     RATING_CALC,
     RANDOM_SONG,
+    FRIENDS,
 }
 
 private data class ToolboxItem(
@@ -128,6 +129,14 @@ fun WorkboxScreen(
             },
             onBack = { activeToolName = null },
         )
+        ToolboxPage.FRIENDS -> FriendsScreen(
+            repo = repo,
+            songs = songs,
+            onOpenSong = { song, type, level ->
+                onOpenSongChart(song, type, level, null)
+            },
+            onClose = { activeToolName = null },
+        )
         null -> ToolboxHub(
             onSelect = { activeToolName = it.name },
         )
@@ -154,6 +163,9 @@ private fun ToolboxHub(
             },
             ToolboxItem("随机抽曲", ToolboxIconKind.RANDOM_SONG) {
                 onSelect(ToolboxPage.RANDOM_SONG)
+            },
+            ToolboxItem("搭子查分", ToolboxIconKind.FRIENDS) {
+                onSelect(ToolboxPage.FRIENDS)
             },
         )
     }

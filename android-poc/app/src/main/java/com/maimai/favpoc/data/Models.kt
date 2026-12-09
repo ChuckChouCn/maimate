@@ -488,3 +488,97 @@ fun JSONObject.optStringOrNull(key: String): String? {
     if (!has(key) || isNull(key)) return null
     return optString(key)
 }
+
+data class FriendRow(
+    val friendCode: Long,
+    val alias: String = "",
+    val name: String,
+    val rating: Int,
+    val iconId: Int? = null,
+    val plateId: Int? = null,
+    val frameId: Int? = null,
+    val courseRank: Int? = null,
+    val classRank: Int? = null,
+    val trophyName: String? = null,
+    val trophyColor: String? = null,
+    val star: Int? = null,
+    val uploadTime: String? = null,
+    val updatedAt: String = "",
+) {
+    fun displayName(): String = alias.ifBlank { name }.ifBlank { friendCode.toString() }
+
+    fun toProberRow(b35Floor: Int = 0, b15Floor: Int = 0, b35Sum: Int = 0, b15Sum: Int = 0): ProberRow =
+        ProberRow(
+            id = "friend_$friendCode",
+            provider = "lxns",
+            playerName = name,
+            nickname = alias.ifBlank { name },
+            rating = rating,
+            b35Floor = b35Floor,
+            b15Floor = b15Floor,
+            b35Sum = b35Sum,
+            b15Sum = b15Sum,
+            updatedAt = uploadTime ?: updatedAt,
+            iconId = iconId,
+            plateId = plateId,
+            frameId = frameId,
+            courseRank = courseRank,
+            classRank = classRank,
+            trophyName = trophyName,
+            trophyColor = trophyColor,
+            star = star,
+        )
+}
+
+data class FriendBestsResult(
+    val standardTotal: Int,
+    val dxTotal: Int,
+    val scores: List<ScoreRow>,
+)
+
+data class FriendHistoryItem(
+    val songId: Int,
+    val songName: String,
+    val chartType: ChartType,
+    val levelIndex: Int,
+    val achievements: Double,
+    val dxScore: Int,
+    val rate: String,
+    val fc: String?,
+    val fs: String?,
+    val uploadTime: String?,
+    val playTime: String?,
+)
+
+fun FriendRow.toJson(): JSONObject = JSONObject()
+    .put("friendCode", friendCode)
+    .put("alias", alias)
+    .put("name", name)
+    .put("rating", rating)
+    .put("iconId", iconId ?: JSONObject.NULL)
+    .put("plateId", plateId ?: JSONObject.NULL)
+    .put("frameId", frameId ?: JSONObject.NULL)
+    .put("courseRank", courseRank ?: JSONObject.NULL)
+    .put("classRank", classRank ?: JSONObject.NULL)
+    .put("trophyName", trophyName ?: JSONObject.NULL)
+    .put("trophyColor", trophyColor ?: JSONObject.NULL)
+    .put("star", star ?: JSONObject.NULL)
+    .put("uploadTime", uploadTime ?: JSONObject.NULL)
+    .put("updatedAt", updatedAt)
+
+fun friendFromJson(json: JSONObject): FriendRow = FriendRow(
+    friendCode = json.optLong("friendCode"),
+    alias = json.optString("alias"),
+    name = json.optString("name"),
+    rating = json.optInt("rating"),
+    iconId = json.optIntOrNull("iconId"),
+    plateId = json.optIntOrNull("plateId"),
+    frameId = json.optIntOrNull("frameId"),
+    courseRank = json.optIntOrNull("courseRank"),
+    classRank = json.optIntOrNull("classRank"),
+    trophyName = json.optStringOrNull("trophyName"),
+    trophyColor = json.optStringOrNull("trophyColor"),
+    star = json.optIntOrNull("star"),
+    uploadTime = json.optStringOrNull("uploadTime"),
+    updatedAt = json.optString("updatedAt"),
+)

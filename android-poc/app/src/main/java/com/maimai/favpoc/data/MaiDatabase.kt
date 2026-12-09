@@ -129,6 +129,26 @@ class MaiDatabase(context: Context) : SQLiteOpenHelper(context, NAME, null, VERS
             )
             """.trimIndent(),
         )
+        db.execSQL(
+            """
+            CREATE TABLE friends(
+                friend_code INTEGER PRIMARY KEY,
+                alias TEXT,
+                name TEXT NOT NULL,
+                rating INTEGER NOT NULL DEFAULT 0,
+                icon_id INTEGER,
+                plate_id INTEGER,
+                frame_id INTEGER,
+                course_rank INTEGER,
+                class_rank INTEGER,
+                trophy_name TEXT,
+                trophy_color TEXT,
+                star INTEGER,
+                upload_time TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """.trimIndent(),
+        )
         db.execSQL("CREATE INDEX idx_songs_title ON songs(title)")
         db.execSQL("CREATE INDEX idx_playlist_items_playlist ON playlist_items(playlist_id, sort_order)")
         db.execSQL("CREATE INDEX idx_slots_sort ON slots(sort_order)")
@@ -143,10 +163,33 @@ class MaiDatabase(context: Context) : SQLiteOpenHelper(context, NAME, null, VERS
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE scores ADD COLUMN play_count INTEGER DEFAULT 0")
         }
+        // v4 — 搭子 / 好友本地关注列表。
+        if (oldVersion < 4) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS friends(
+                    friend_code INTEGER PRIMARY KEY,
+                    alias TEXT,
+                    name TEXT NOT NULL,
+                    rating INTEGER NOT NULL DEFAULT 0,
+                    icon_id INTEGER,
+                    plate_id INTEGER,
+                    frame_id INTEGER,
+                    course_rank INTEGER,
+                    class_rank INTEGER,
+                    trophy_name TEXT,
+                    trophy_color TEXT,
+                    star INTEGER,
+                    upload_time TEXT,
+                    updated_at TEXT NOT NULL
+                )
+                """.trimIndent(),
+            )
+        }
     }
 
     companion object {
         private const val NAME = "maimate.db"
-        private const val VERSION = 3
+        private const val VERSION = 4
     }
 }

@@ -497,7 +497,7 @@ private fun B50StatPill(
 }
 
 @Composable
-private fun B50ScoreCard(
+internal fun B50ScoreCard(
     rankNum: Int,
     score: ScoreRow,
     song: Song?,
