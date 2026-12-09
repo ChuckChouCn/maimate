@@ -126,8 +126,8 @@ fun AliasLookupTool(
         Toast.makeText(context, "已复制别名「$alias」", Toast.LENGTH_SHORT).show()
     }
 
-    fun pickRandomAliasSong() {
-        val pool = songs.filter { it.aliases.isNotEmpty() }
+    fun pickRandomAliasSong(excludeId: Int? = null) {
+        val pool = songs.filter { it.aliases.isNotEmpty() && it.id != excludeId }
         val picked = pool.randomOrNull() ?: return
         updateQuery(picked.aliases.randomOrNull() ?: picked.title)
         keyboard?.hide()
@@ -200,7 +200,7 @@ fun AliasLookupTool(
                 modifier = Modifier.weight(1f),
                 refreshing = refreshing,
                 onPickExample = ::updateQuery,
-                onRandom = ::pickRandomAliasSong,
+                onRandom = { pickRandomAliasSong() },
                 onRefresh = ::refreshCatalog,
             )
 
@@ -229,6 +229,7 @@ fun AliasLookupTool(
                 resultCount = results.size,
                 onBackToResults = { selectedId = null },
                 onOpenSong = { onOpenSong(selectedEntry.song) },
+                onShuffle = { pickRandomAliasSong(selectedEntry.song.id) },
                 onCopyAlias = ::copyAlias,
                 modifier = Modifier.weight(1f),
             )
@@ -593,6 +594,7 @@ private fun AliasDetail(
     resultCount: Int,
     onBackToResults: () -> Unit,
     onOpenSong: () -> Unit,
+    onShuffle: () -> Unit,
     onCopyAlias: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -633,7 +635,10 @@ private fun AliasDetail(
             Spacer(Modifier.height(2.dp))
         }
 
-        MaiCard(contentPadding = PaddingValues(16.dp)) {
+        MaiCard(
+            onClick = onOpenSong,
+            contentPadding = PaddingValues(16.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Jacket(song = song, modifier = Modifier.size(78.dp), corner = 16.dp)
                 Spacer(Modifier.width(14.dp))
@@ -741,9 +746,9 @@ private fun AliasDetail(
 
         Spacer(Modifier.height(12.dp))
         MaiGhostButton(
-            text = "查看曲目详情",
-            icon = Icons.Rounded.ChevronRight,
-            onClick = onOpenSong,
+            text = "换一首",
+            icon = Icons.Rounded.Shuffle,
+            onClick = onShuffle,
         )
         Spacer(Modifier.height(10.dp))
         Text(

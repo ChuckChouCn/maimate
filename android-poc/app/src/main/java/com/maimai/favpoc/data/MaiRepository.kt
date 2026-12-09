@@ -1344,6 +1344,7 @@ class MaiRepository(context: Context) {
             _latestSnapshot.value = null
             _latestCommittedSnapshot.value = null
             _snapshotCount.value = 0
+            SidebarBackground.clear(appContext)
         }
     }
 

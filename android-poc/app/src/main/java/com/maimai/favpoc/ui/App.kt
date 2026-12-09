@@ -445,19 +445,6 @@ private fun MainShell(viewModel: AppViewModel) {
                                     playlistNavRequest++
                                     tab = TabKey.PLAYLISTS
                                 },
-                                onOpenB50 = {
-                                    b50Filter = "all"
-                                    b50Open = true
-                                },
-                                onOpenSkillAnalysis = { skillAnalysisOpen = true },
-                                onOpenQrSync = { activeProfileSheet = ProfileSheet.QR_SYNC },
-                                onOpenSync = {
-                                    syncMode = "push"
-                                    syncOpen = true
-                                },
-                                onOpenLxns = { activeProfileSheet = ProfileSheet.LXNS },
-                                onOpenBackup = { activeProfileSheet = ProfileSheet.BACKUP },
-                                onOpenSyncPrep = { activeProfileSheet = ProfileSheet.SYNC_PREP },
                             )
                         }
                     }

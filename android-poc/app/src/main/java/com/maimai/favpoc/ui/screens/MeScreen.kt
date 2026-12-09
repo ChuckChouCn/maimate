@@ -87,11 +87,11 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.maimai.favpoc.AppViewModel
-import com.maimai.favpoc.data.MaiAssets
 import com.maimai.favpoc.data.PlaylistRow
 import com.maimai.favpoc.data.ProberRow
 import com.maimai.favpoc.data.SlotRow
 import com.maimai.favpoc.data.SnapshotRow
+import com.maimai.favpoc.data.SidebarBackground
 import com.maimai.favpoc.data.Song
 import com.maimai.favpoc.platform.PlatformActions
 import com.maimai.favpoc.ui.components.LocalActivity
@@ -159,9 +159,9 @@ fun ProfileDrawerContent(
     }
 
     val playerName = prober?.nickname?.ifBlank { prober.playerName }.orEmpty()
-    val frameUrl = MaiAssets.lxnsFrame(prober?.frameId)
+    val backgroundRevision by SidebarBackground.revision.collectAsStateWithLifecycle()
+    val sidebarBackground = remember(backgroundRevision) { SidebarBackground.model(context) }
     val permissionsReady = status.caInstalled && status.notificationsGranted
-    var customFrameLoaded by remember(frameUrl) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -173,12 +173,12 @@ fun ProfileDrawerContent(
                 .weight(1f)
                 .verticalScroll(rememberScrollState()),
         ) {
-            // Player arcade frame (1080x452) or app-branded hero banner ----------
+            // 侧边栏头图：用户自定义照片优先，否则使用内置插画 -------------------
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val sheetCorner = 26.dp
-                // 街机背景框原图为 1080x452（约 2.39:1），按抽屉宽度等比缩放并在底部留出圆角遮罩高度，
+                // 头图容器按 2.05:1 跟随抽屉宽度等比缩放，并在底部留出圆角遮罩高度，
                 // 避免过高导致左右裁切过多或过矮被状态栏与顶部按钮遮挡。
-                val heroHeight = (maxWidth / 2.05f).coerceIn(192.dp, 264.dp)
+                val heroHeight = (maxWidth / SidebarBackground.ASPECT_RATIO).coerceIn(192.dp, 264.dp)
                 val sheetTop = heroHeight - sheetCorner
 
                 Box(
@@ -195,25 +195,13 @@ fun ProfileDrawerContent(
                             ),
                         ),
                 ) {
-                    if (!customFrameLoaded) {
-                        AsyncImage(
-                            model = MaiAssets.SIDEBAR_HERO,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop,
-                        )
-                    }
-                    if (frameUrl != null) {
-                        AsyncImage(
-                            model = frameUrl,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop,
-                            alignment = Alignment.Center,
-                            onSuccess = { customFrameLoaded = true },
-                            onError = { customFrameLoaded = false },
-                        )
-                    }
+                    AsyncImage(
+                        model = sidebarBackground,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.Center,
+                    )
                     Box(
                         modifier = Modifier
                             .fillMaxSize()

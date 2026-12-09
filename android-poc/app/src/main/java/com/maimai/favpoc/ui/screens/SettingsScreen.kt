@@ -1,6 +1,8 @@
 package com.maimai.favpoc.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -48,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -57,7 +62,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.maimai.favpoc.AppViewModel
+import com.maimai.favpoc.data.SidebarBackground
 import com.maimai.favpoc.data.SnapshotRow
 import com.maimai.favpoc.data.Song
 import com.maimai.favpoc.platform.PlatformActions
@@ -104,6 +111,26 @@ fun SettingsScreen(
 
     var catalogLoading by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf(PlatformActions.emptyPreflight()) }
+
+    val backgroundRevision by SidebarBackground.revision.collectAsStateWithLifecycle()
+    val hasCustomBackground = remember(backgroundRevision) { SidebarBackground.hasCustom(context) }
+    val backgroundModel = remember(backgroundRevision) { SidebarBackground.model(context) }
+    var backgroundSaving by remember { mutableStateOf(false) }
+
+    val backgroundPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            backgroundSaving = true
+            val result = SidebarBackground.saveFromUri(context, uri)
+            backgroundSaving = false
+            result.fold(
+                onSuccess = { snackbar.showSnackbar("侧边栏背景已更新") },
+                onFailure = { snackbar.showSnackbar(it.message ?: "背景更新失败") },
+            )
+        }
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         scope.launch {
@@ -154,6 +181,72 @@ fun SettingsScreen(
                         .padding(horizontal = 16.dp)
                         .padding(top = 4.dp, bottom = 24.dp),
                 ) {
+                    SettingsSectionLabel("外观")
+                    SettingsCardGroup {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(SidebarBackground.ASPECT_RATIO),
+                        ) {
+                            AsyncImage(
+                                model = backgroundModel,
+                                contentDescription = "侧边栏背景预览",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                            )
+                            if (backgroundSaving) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.28f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(24.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                    )
+                                }
+                            }
+                        }
+                        SettingsDivider()
+                        SettingsMenuRow(
+                            icon = Icons.Rounded.PhotoLibrary,
+                            iconTint = Pink,
+                            title = "自定义侧边栏背景",
+                            subtitle = when {
+                                backgroundSaving -> "正在处理照片…"
+                                hasCustomBackground -> "已使用自定义照片，点击更换"
+                                else -> "当前为默认插画，点击上传（自动居中裁剪）"
+                            },
+                            trailing = {
+                                Icon(
+                                    Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = Muted.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            },
+                            onClick = {
+                                if (!backgroundSaving) backgroundPicker.launch("image/*")
+                            },
+                        )
+                        if (hasCustomBackground) {
+                            SettingsDivider()
+                            SettingsMenuRow(
+                                icon = Icons.Outlined.Refresh,
+                                iconTint = Muted,
+                                title = "恢复默认背景",
+                                subtitle = "删除自定义照片，使用内置插画",
+                                onClick = {
+                                    SidebarBackground.clear(context)
+                                    scope.launch { snackbar.showSnackbar("已恢复默认背景") }
+                                },
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
                     SettingsSectionLabel("曲库与环境")
                     SettingsCardGroup {
                         SettingsMenuRow(
