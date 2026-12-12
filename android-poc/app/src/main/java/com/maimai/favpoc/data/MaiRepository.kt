@@ -1471,7 +1471,9 @@ class MaiRepository(context: Context) {
                         artist = cursor.getString(cursor.getColumnIndexOrThrow("artist")).orEmpty(),
                         genre = cursor.getString(cursor.getColumnIndexOrThrow("genre")).orEmpty(),
                         bpm = cursor.getInt(cursor.getColumnIndexOrThrow("bpm")),
-                        version = cursor.getString(cursor.getColumnIndexOrThrow("version")).orEmpty(),
+                        version = normalizeVersion(
+                            cursor.getString(cursor.getColumnIndexOrThrow("version")).orEmpty(),
+                        ),
                         isNew = cursor.getInt(cursor.getColumnIndexOrThrow("is_new")) == 1,
                         charts = mapOf(
                             ChartType.SD to parse("sd"),
@@ -1884,7 +1886,7 @@ class MaiRepository(context: Context) {
     companion object {
         const val SLOT_LIMIT = 30
         const val PLAYLIST_LIMIT = 30
-        const val SEED_VERSION = "2026-12-04-1295-fit1"
+        const val SEED_VERSION = "2026-12-12-1295-chartver1"
         const val MACHINE_PLAYLIST_NAME = "机台收藏"
         private const val MACHINE_PLAYLIST_COLOR = "#0D9488"
         private const val PREFS = "maimate_prefs"

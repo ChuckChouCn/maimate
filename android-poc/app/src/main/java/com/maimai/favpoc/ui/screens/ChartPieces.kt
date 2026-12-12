@@ -52,6 +52,7 @@ import com.maimai.favpoc.data.difficultyShortName
 import com.maimai.favpoc.data.difficultyTextColor
 import com.maimai.favpoc.data.formatFitDs
 import com.maimai.favpoc.data.scoreKey
+import com.maimai.favpoc.data.shortVersionLabel
 import com.maimai.favpoc.data.storedChartPreference
 import com.maimai.favpoc.data.storedTargetPreference
 import com.maimai.favpoc.ui.components.ChartTypeBadge
@@ -183,6 +184,16 @@ fun ChartSelector(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ChartTypeBadge(type = option.type, compact = true)
+                        if (option.isNew) {
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "新曲",
+                                color = Pink,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                            )
+                        }
                         Spacer(Modifier.width(6.dp))
                         Text(
                             "定数 ${String.format(Locale.US, "%.1f", option.ds)}",
@@ -205,7 +216,13 @@ fun ChartSelector(
                     Spacer(Modifier.height(2.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            option.charter.ifBlank { "谱师未知" },
+                            buildString {
+                                if (option.version.isNotBlank()) {
+                                    append(shortVersionLabel(option.version))
+                                    append(" · ")
+                                }
+                                append(option.charter.ifBlank { "谱师未知" })
+                            },
                             color = Muted,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,

@@ -58,6 +58,7 @@ import com.maimai.favpoc.data.ScoreRow
 import com.maimai.favpoc.data.Song
 import com.maimai.favpoc.data.chartOptions
 import com.maimai.favpoc.data.scoreKey
+import com.maimai.favpoc.data.shortVersionLabel
 import com.maimai.favpoc.ui.components.EmptyState
 import com.maimai.favpoc.ui.components.Jacket
 import com.maimai.favpoc.ui.components.MaiChip
@@ -105,29 +106,24 @@ private val DS_PRESETS = listOf(
 )
 
 private val VERSION_ORDER = listOf(
-    "maimai でらっくす PRiSM PLUS",
-    "maimai でらっくす PRiSM",
-    "maimai でらっくす BUDDiES PLUS",
-    "maimai でらっくす BUDDiES",
-    "maimai でらっくす FESTiVAL PLUS",
-    "maimai でらっくす FESTiVAL",
-    "maimai でらっくす UNiVERSE PLUS",
-    "maimai でらっくす UNiVERSE",
-    "maimai でらっくす Splash PLUS",
-    "maimai でらっくす Splash",
-    "maimai でらっくす PLUS",
-    "maimai でらっくす",
-    "maimai FiNALE",
+    "舞萌DX 2026",
+    "舞萌DX 2025",
+    "舞萌DX 2024",
+    "舞萌DX 2023",
+    "舞萌DX 2022",
+    "舞萌DX 2021",
+    "舞萌DX",
+    "FiNALE",
     "MiLK PLUS",
-    "maimai MiLK",
-    "maimai MURASAKi PLUS",
-    "maimai MURASAKi",
-    "maimai PiNK PLUS",
-    "maimai PiNK",
-    "maimai ORANGE PLUS",
-    "maimai ORANGE",
-    "maimai GreeN PLUS",
-    "maimai GreeN",
+    "MiLK",
+    "MURASAKi PLUS",
+    "MURASAKi",
+    "PiNK PLUS",
+    "PiNK",
+    "ORANGE PLUS",
+    "ORANGE",
+    "GreeN PLUS",
+    "GreeN",
     "maimai PLUS",
     "maimai",
 )
@@ -140,15 +136,6 @@ private val GENRE_ORDER = listOf(
     "音击&中二节奏",
     "其他游戏",
 )
-
-private fun shortVersionLabel(version: String): String = when (version) {
-    "maimai でらっくす" -> "DX 初代"
-    "maimai でらっくす PLUS" -> "DX+"
-    else -> version
-        .removePrefix("maimai でらっくす ")
-        .removePrefix("maimai ")
-        .replace(" PLUS", "+")
-}
 
 private fun roundDs(value: Double): Double = (round(value * 10.0) / 10.0).coerceIn(1.0, 15.0)
 
@@ -191,9 +178,10 @@ fun LibraryScreen(
     val scoreMap = remember(scores) { scores.associateBy { it.key } }
 
     val availableVersions = remember(songs) {
-        val raw = songs.map { it.version }.filter { it.isNotBlank() }.distinct()
+        val raw = songs.flatMap { it.chartVersions() }.filter { it.isNotBlank() }.distinct()
         val rank = VERSION_ORDER.withIndex().associate { it.value to it.index }
-        raw.sortedWith(compareBy<String> { rank[it] ?: Int.MAX_VALUE }.thenBy { it })
+        // 曲库里出现还没写进 VERSION_ORDER 的新版本时，排在最前面（最新）。
+        raw.sortedWith(compareBy<String> { rank[it] ?: -1 }.thenBy { it })
     }
     val availableGenres = remember(songs) {
         val raw = songs.map { it.genre }.filter { it.isNotBlank() }.distinct()
@@ -236,10 +224,19 @@ fun LibraryScreen(
             TypeFilter.SD -> chartOptions(song).filter { it.type == ChartType.SD }
             TypeFilter.DX -> chartOptions(song).filter { it.type == ChartType.DX }
         }
-        if (minDs == null && maxDs == null) return typed
-        val lo = minDs ?: 0.0
-        val hi = maxDs ?: 99.0
-        return typed.filter { it.ds in (lo - 0.001)..(hi + 0.001) }
+        var result = if (minDs == null && maxDs == null) {
+            typed
+        } else {
+            val lo = minDs ?: 0.0
+            val hi = maxDs ?: 99.0
+            typed.filter { it.ds in (lo - 0.001)..(hi + 0.001) }
+        }
+        if (selectedVersions.isNotEmpty()) {
+            val versionSet = selectedVersions.toSet()
+            result = result.filter { it.version in versionSet }
+        }
+        if (onlyNew) result = result.filter { it.isNew }
+        return result
     }
 
     val filtered = remember(
@@ -258,61 +255,59 @@ fun LibraryScreen(
         prober,
     ) {
         val q = query.trim().lowercase()
-        val versionSet = selectedVersions.toSet()
         val genreSet = selectedGenres.toSet()
 
-        val pool = songs.filter { song ->
+        val matched = ArrayList<LibraryEntry>()
+        for (song in songs) {
             if (q.isNotEmpty() &&
                 !(song.searchText.contains(q) ||
                     song.title.lowercase().contains(q) ||
                     song.id.toString() == q)
             ) {
-                return@filter false
+                continue
             }
-            if (onlyNew && !song.isNew) return@filter false
-            if (versionSet.isNotEmpty() && song.version !in versionSet) return@filter false
-            if (genreSet.isNotEmpty() && song.genre !in genreSet) return@filter false
+            if (genreSet.isNotEmpty() && song.genre !in genreSet) continue
 
             val candidates = matchingCharts(song)
-            if (candidates.isEmpty()) return@filter false
+            if (candidates.isEmpty()) continue
 
             if (onlyUnachieved) {
                 val allDone = candidates.all { option ->
                     val score = scoreMap[scoreKey(song.id, option.type, option.levelIndex)]
                     score != null && score.achievements >= 100.5
                 }
-                if (allDone) return@filter false
+                if (allDone) continue
             }
-            true
+            matched.add(LibraryEntry(song, candidates))
         }
 
-        fun songSortDs(song: Song): Double =
-            matchingCharts(song).maxOfOrNull { it.ds } ?: 0.0
+        fun sortDs(entry: LibraryEntry): Double =
+            entry.charts.maxOfOrNull { it.ds } ?: 0.0
 
-        fun songSortFitDs(song: Song): Double =
-            matchingCharts(song).maxOfOrNull { it.fitDs ?: it.ds } ?: 0.0
+        fun sortFitDs(entry: LibraryEntry): Double =
+            entry.charts.maxOfOrNull { it.fitDs ?: it.ds } ?: 0.0
 
         when (sortMode) {
             LibrarySort.DS -> {
-                val cmp = compareBy<Song> { songSortDs(it) }.thenBy { it.id }
-                if (sortDesc) pool.sortedWith(compareByDescending<Song> { songSortDs(it) }.thenBy { it.id })
-                else pool.sortedWith(cmp)
+                val cmp = compareBy<LibraryEntry> { sortDs(it) }.thenBy { it.song.id }
+                if (sortDesc) matched.sortedWith(compareByDescending<LibraryEntry> { sortDs(it) }.thenBy { it.song.id })
+                else matched.sortedWith(cmp)
             }
             LibrarySort.FIT_DS -> {
-                val cmp = compareBy<Song> { songSortFitDs(it) }.thenBy { it.id }
-                if (sortDesc) pool.sortedWith(compareByDescending<Song> { songSortFitDs(it) }.thenBy { it.id })
-                else pool.sortedWith(cmp)
+                val cmp = compareBy<LibraryEntry> { sortFitDs(it) }.thenBy { it.song.id }
+                if (sortDesc) matched.sortedWith(compareByDescending<LibraryEntry> { sortFitDs(it) }.thenBy { it.song.id })
+                else matched.sortedWith(cmp)
             }
             LibrarySort.TITLE -> {
-                val cmp = compareBy<Song>({ it.title.lowercase() }, { it.id })
-                if (sortDesc) pool.sortedWith(cmp.reversed()) else pool.sortedWith(cmp)
+                val cmp = compareBy<LibraryEntry>({ it.song.title.lowercase() }, { it.song.id })
+                if (sortDesc) matched.sortedWith(cmp.reversed()) else matched.sortedWith(cmp)
             }
             LibrarySort.ID -> {
-                if (sortDesc) pool.sortedByDescending { it.id } else pool.sortedBy { it.id }
+                if (sortDesc) matched.sortedByDescending { it.song.id } else matched.sortedBy { it.song.id }
             }
             LibrarySort.BPM -> {
-                if (sortDesc) pool.sortedWith(compareByDescending<Song> { it.bpm }.thenBy { it.id })
-                else pool.sortedWith(compareBy<Song> { it.bpm }.thenBy { it.id })
+                if (sortDesc) matched.sortedWith(compareByDescending<LibraryEntry> { it.song.bpm }.thenBy { it.song.id })
+                else matched.sortedWith(compareBy<LibraryEntry> { it.song.bpm }.thenBy { it.song.id })
             }
         }
     }
@@ -533,11 +528,12 @@ fun LibraryScreen(
                     .background(SurfaceWhite),
                 contentPadding = PaddingValues(vertical = 4.dp),
             ) {
-                items(filtered, key = { it.id }) { song ->
+                items(filtered, key = { it.song.id }) { entry ->
                     LibraryRow(
-                        song = song,
+                        song = entry.song,
+                        matchedTypes = entry.charts.mapTo(LinkedHashSet()) { it.type },
                         typeFilter = chartTypeArg,
-                        onClick = { onOpenSong(song) },
+                        onClick = { onOpenSong(entry.song) },
                     )
                     Box(
                         modifier = Modifier
@@ -596,12 +592,36 @@ fun LibraryScreen(
     }
 }
 
+private data class LibraryEntry(val song: Song, val charts: List<ChartOption>)
+
 @Composable
 private fun LibraryRow(
     song: Song,
+    matchedTypes: Set<ChartType>,
     typeFilter: ChartType?,
     onClick: () -> Unit,
 ) {
+    val baseTypes = when (typeFilter) {
+        ChartType.SD -> listOf(ChartType.SD)
+        ChartType.DX -> listOf(ChartType.DX)
+        null -> listOf(ChartType.SD, ChartType.DX)
+    }
+    // 版本筛选命中哪个谱面，就只展示哪个谱面；标准谱和 DX 谱不混在同一个版本下。
+    val shownTypes = baseTypes.filter { it in matchedTypes && song.chartsOf(it).isNotEmpty() }
+        .ifEmpty { baseTypes.filter { song.chartsOf(it).isNotEmpty() } }
+    val shownVersions = shownTypes
+        .map { it to song.chartVersion(it) }
+        .filter { it.second.isNotBlank() }
+    val distinctVersions = shownVersions.map { it.second }.distinct()
+    val versionLabel = when {
+        distinctVersions.isEmpty() -> ""
+        distinctVersions.size == 1 -> shortVersionLabel(distinctVersions.first())
+        else -> shownVersions.joinToString(" / ") { (type, version) ->
+            "${if (type == ChartType.DX) "DX" else "标准"} ${shortVersionLabel(version)}"
+        }
+    }
+    val hasNewChart = shownTypes.any { song.chartsOf(it).isNotEmpty() && song.isNewFor(it) }
+    val summaryTypeFilter = shownTypes.singleOrNull()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -624,8 +644,8 @@ private fun LibraryRow(
             Text(
                 buildString {
                     append(song.artist.ifBlank { "未知歌手" })
-                    if (song.version.isNotBlank()) append(" · ${shortVersionLabel(song.version)}")
-                    if (song.isNew) append(" · 新曲")
+                    if (versionLabel.isNotBlank()) append(" · $versionLabel")
+                    if (hasNewChart) append(" · 新曲")
                 },
                 color = Muted,
                 fontSize = 10.5.sp,
@@ -637,7 +657,7 @@ private fun LibraryRow(
             SongChartSummaryRow(
                 song = song,
                 compact = true,
-                typeFilter = typeFilter,
+                typeFilter = summaryTypeFilter,
                 showFitDs = false,
             )
         }

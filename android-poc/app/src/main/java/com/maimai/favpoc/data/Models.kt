@@ -11,6 +11,10 @@ data class ChartMeta(
     val charter: String,
     val notes: List<Int>,
     val fitDs: Double? = null,
+    /** 该谱面（标准/DX）首次收录的版本；空串表示沿用整曲版本。 */
+    val version: String = "",
+    /** 该谱面是否属于当前版本新曲；null 表示沿用整曲标记。 */
+    val isNew: Boolean? = null,
 )
 
 data class Song(
@@ -29,6 +33,22 @@ data class Song(
 
     fun chart(type: ChartType, index: Int): ChartMeta? = charts[type]?.getOrNull(index)
 
+    /** 标准/DX 谱面可能在不同版本收录，按谱面类型取版本。 */
+    fun chartVersion(type: ChartType): String =
+        chartsOf(type).firstOrNull()?.version?.takeIf { it.isNotBlank() } ?: version
+
+    /** 标准/DX 谱面分别判断是否新曲。 */
+    fun isNewFor(type: ChartType): Boolean {
+        val chart = chartsOf(type).firstOrNull() ?: return false
+        return chart.isNew ?: isNew
+    }
+
+    fun chartVersions(): List<String> = ChartType.entries
+        .filter { chartsOf(it).isNotEmpty() }
+        .map { chartVersion(it) }
+        .filter { it.isNotBlank() }
+        .distinct()
+
     fun maxDs(): Double = charts.values.flatten().maxOfOrNull { it.ds } ?: 0.0
 }
 
@@ -39,6 +59,8 @@ data class ChartOption(
     val ds: Double,
     val charter: String,
     val fitDs: Double? = null,
+    val version: String = "",
+    val isNew: Boolean = false,
 )
 
 data class SlotRow(
@@ -202,7 +224,11 @@ fun ChartMeta.toJson(): JSONObject = JSONObject()
     .put("ds", ds)
     .put("charter", charter)
     .put("notes", JSONArray(notes))
-    .apply { if (fitDs != null && fitDs > 0) put("fitDs", fitDs) }
+    .apply {
+        if (fitDs != null && fitDs > 0) put("fitDs", fitDs)
+        if (version.isNotBlank()) put("version", version)
+        if (isNew != null) put("isNew", isNew)
+    }
 
 fun chartMetaFromJson(json: JSONObject): ChartMeta {
     val rawFit = if (json.has("fitDs") && !json.isNull("fitDs")) json.optDouble("fitDs", 0.0) else 0.0
@@ -212,6 +238,8 @@ fun chartMetaFromJson(json: JSONObject): ChartMeta {
         charter = json.optString("charter"),
         notes = json.optJSONArray("notes")?.toIntList() ?: emptyList(),
         fitDs = rawFit.takeIf { !it.isNaN() && it > 0.0 },
+        version = json.optString("version"),
+        isNew = if (json.has("isNew") && !json.isNull("isNew")) json.optBoolean("isNew") else null,
     )
 }
 
@@ -233,6 +261,7 @@ fun Song.toJson(): JSONObject = JSONObject()
     .put("searchText", searchText)
 
 fun songFromJson(json: JSONObject): Song {
+    val version = normalizeVersion(json.optString("version"))
     val charts = json.optJSONObject("charts")
     fun parseCharts(key: String): List<ChartMeta> {
         val array = charts?.optJSONArray(key) ?: return emptyList()
@@ -246,14 +275,14 @@ fun songFromJson(json: JSONObject): Song {
         artist = json.optString("artist"),
         genre = json.optString("genre"),
         bpm = json.optInt("bpm"),
-        version = json.optString("version"),
+        version = version,
         isNew = json.optBoolean("isNew"),
         charts = mapOf(
             ChartType.SD to parseCharts("sd"),
             ChartType.DX to parseCharts("dx"),
         ),
         aliases = json.optJSONArray("aliases")?.toStringList() ?: emptyList(),
-        searchText = json.optString("searchText").ifBlank { buildSearchText(json.optString("title"), json.optString("artist"), json.optInt("id"), json.optString("genre"), json.optString("version"), json.optJSONArray("aliases")?.toStringList() ?: emptyList()) },
+        searchText = json.optString("searchText").ifBlank { buildSearchText(json.optString("title"), json.optString("artist"), json.optInt("id"), json.optString("genre"), version, json.optJSONArray("aliases")?.toStringList() ?: emptyList()) },
     )
 }
 

@@ -232,7 +232,12 @@ object LxnsClient {
         return true
     }
 
-    private fun difficultyToChart(item: JSONObject, fitDs: Double?): ChartMeta {
+    private fun difficultyToChart(
+        item: JSONObject,
+        fitDs: Double?,
+        version: String = "",
+        isNew: Boolean? = null,
+    ): ChartMeta {
         val notes = item.optJSONObject("notes")
         return ChartMeta(
             level = item.optString("level"),
@@ -248,6 +253,8 @@ object LxnsClient {
                 )
             } ?: emptyList(),
             fitDs = fitDs,
+            version = version,
+            isNew = isNew,
         )
     }
 
@@ -288,17 +295,23 @@ object LxnsClient {
         }
 
         val existingById = existing.associateBy { it.id }
-        val versionTitle = HashMap<Int, String>()
+        val versionEntries = ArrayList<Pair<Int, String>>()
         var latestVersion = 0
         val versions = songListJson.optJSONArray("versions")
         if (versions != null) {
             for (i in 0 until versions.length()) {
                 val version = versions.optJSONObject(i) ?: continue
                 val number = version.optInt("version")
-                versionTitle[number] = version.optString("title")
+                versionEntries.add(number to version.optString("title"))
                 if (number > latestVersion) latestVersion = number
             }
         }
+        versionEntries.sortBy { it.first }
+
+        // 曲目的 version 是细分版本号（如 25005），versions 列表只给出基础版本
+        // （25000 等），按“不超过该版本号的最新基础版本”归组，避免出现数字版本。
+        fun versionTitleFor(number: Int): String =
+            versionEntries.lastOrNull { it.first <= number }?.second ?: number.toString()
 
         val output = ArrayList<Song>()
         val songsJson = songListJson.optJSONArray("songs") ?: JSONArray()
@@ -314,6 +327,9 @@ object LxnsClient {
             val dxKey = if (baseId >= 10000) baseId.toString() else (10000 + baseId).toString()
             val dxFitArr = fitStats?.optJSONArray(dxKey) ?: fitStats?.optJSONArray(baseId.toString())
 
+            val versionNumber = row.optInt("version")
+            val songVersion = normalizeVersion(versionTitleFor(versionNumber))
+
             fun parse(key: String, type: ChartType, fitArr: JSONArray?): List<ChartMeta> {
                 val array = difficulties?.optJSONArray(key) ?: return emptyList()
                 return (0 until array.length()).mapNotNull { index ->
@@ -321,18 +337,27 @@ object LxnsClient {
                     val rawFit = fitArr?.optJSONObject(index)?.optDouble("fit_diff", 0.0) ?: 0.0
                     val fitDs = rawFit.takeIf { !it.isNaN() && it > 0.0 }
                         ?: old?.chart(type, index)?.fitDs
-                    difficultyToChart(obj, fitDs)
+                    // 标准谱和 DX 谱可能在不同版本追加，使用谱面自己的版本与新旧标记。
+                    val chartVersionNumber = obj.optInt("version").takeIf { it > 0 } ?: versionNumber
+                    val chartVersion = normalizeVersion(versionTitleFor(chartVersionNumber))
+                    val chartIsNew = if (latestVersion > 0) {
+                        chartVersionNumber >= latestVersion
+                    } else {
+                        old?.chart(type, index)?.isNew
+                    }
+                    difficultyToChart(obj, fitDs, chartVersion, chartIsNew)
                 }
             }
 
-            val versionNumber = row.optInt("version")
             val isNew = if (latestVersion > 0) versionNumber >= latestVersion else old?.isNew == true
             val aliases = aliasMap[baseId] ?: old?.aliases ?: emptyList()
             val title = row.optString("title")
             val artist = row.optString("artist")
             val genre = row.optString("genre")
-            val version = versionTitle[versionNumber] ?: versionNumber.toString()
+            val version = songVersion
             val bpm = row.optInt("bpm")
+            val sdCharts = parse("standard", ChartType.SD, sdFitArr)
+            val dxCharts = parse("dx", ChartType.DX, dxFitArr)
 
             output.add(
                 Song(
@@ -342,10 +367,10 @@ object LxnsClient {
                     genre = genre,
                     bpm = bpm,
                     version = version,
-                    isNew = isNew,
+                    isNew = isNew || (sdCharts + dxCharts).any { it.isNew == true },
                     charts = mapOf(
-                        ChartType.SD to parse("standard", ChartType.SD, sdFitArr),
-                        ChartType.DX to parse("dx", ChartType.DX, dxFitArr),
+                        ChartType.SD to sdCharts,
+                        ChartType.DX to dxCharts,
                     ),
                     aliases = aliases,
                     searchText = buildSearchText(title, artist, baseId, genre, version, aliases),

@@ -243,7 +243,7 @@ fun SongDetailSheet(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "${song.genre.ifBlank { "未分类" }} · BPM ${if (song.bpm > 0) song.bpm else "—"} · ${song.version.ifBlank { "版本未知" }}${if (song.isNew) " · 新曲" else ""}",
+                                "${song.genre.ifBlank { "未分类" }} · BPM ${if (song.bpm > 0) song.bpm else "—"}",
                                 color = Muted,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium,

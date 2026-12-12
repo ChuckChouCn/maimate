@@ -74,13 +74,16 @@ fun formatFitDs(fitDs: Double): String = String.format(java.util.Locale.US, "%.2
 
 /**
  * 判断指定曲目的某个谱面（标准/DX）是否属于当前版本新曲（计入 B15）。
- * 部分老歌（maimai ~ FiNALE）在当前版本追加了 DX 谱面导致整曲 isNew=true，
- * 其标准谱面仍属于旧歌（B35），只有 DX 谱面才计入 B15。
+ * 标准谱和 DX 谱可能在不同版本追加（补谱），因此以谱面自身的版本标记为准；
+ * 旧数据没有谱面级标记时回退到整曲标记。
  */
 fun isChartNew(song: Song?, chartType: ChartType): Boolean {
-    if (song == null || !song.isNew) return false
+    if (song == null) return false
+    val chart = song.chartsOf(chartType).firstOrNull() ?: return false
+    chart.isNew?.let { return it }
+    if (!song.isNew) return false
     if (chartType == ChartType.DX) return true
-    return song.chartsOf(ChartType.DX).isEmpty() || song.version.contains("でらっくす")
+    return song.chartsOf(ChartType.DX).isEmpty() || isDxEraVersion(song.version)
 }
 
 fun difficultyColor(index: Int): String = DIFFICULTY_COLORS.getOrElse(index) { "#6B7488" }
@@ -99,6 +102,8 @@ fun chartOptions(song: Song): List<ChartOption> {
                     ds = chart.ds,
                     charter = chart.charter,
                     fitDs = chart.fitDs,
+                    version = chart.version.ifBlank { song.version },
+                    isNew = chart.isNew ?: song.isNew,
                 ),
             )
         }
@@ -112,6 +117,108 @@ fun defaultChart(song: Song): ChartOption? {
 }
 
 fun normalizeTitle(raw: String): String = if (raw == "　") raw else raw.trim()
+
+/**
+ * 落雪曲库的 version 是细分版本号（如 25005、25506），而 versions 列表只有
+ * 20 个基础版本（10000、11000、…、25500）。这里把细分版本号归入所属基础版本，
+ * 并统一成国服版本名称，避免筛选面板出现上百个数字版本、每个版本只对应几首歌。
+ */
+private val VERSION_BASE_NAMES = listOf(
+    10000 to "maimai",
+    11000 to "maimai PLUS",
+    12000 to "GreeN",
+    13000 to "GreeN PLUS",
+    14000 to "ORANGE",
+    15000 to "ORANGE PLUS",
+    16000 to "PiNK",
+    17000 to "PiNK PLUS",
+    18000 to "MURASAKi",
+    18500 to "MURASAKi PLUS",
+    19000 to "MiLK",
+    19500 to "MiLK PLUS",
+    19900 to "FiNALE",
+    20000 to "舞萌DX",
+    21000 to "舞萌DX 2021",
+    22000 to "舞萌DX 2022",
+    23000 to "舞萌DX 2023",
+    24000 to "舞萌DX 2024",
+    25000 to "舞萌DX 2025",
+    25500 to "舞萌DX 2026",
+)
+
+/** 旧版内置曲库（DivingFish）使用日服版本名，统一换算成国服叫法。 */
+private val LEGACY_VERSION_TITLES = mapOf(
+    "maimai GreeN" to "GreeN",
+    "maimai GreeN PLUS" to "GreeN PLUS",
+    "maimai ORANGE" to "ORANGE",
+    "maimai ORANGE PLUS" to "ORANGE PLUS",
+    "maimai PiNK" to "PiNK",
+    "maimai PiNK PLUS" to "PiNK PLUS",
+    "maimai MURASAKi" to "MURASAKi",
+    "maimai MURASAKi PLUS" to "MURASAKi PLUS",
+    "maimai MiLK" to "MiLK",
+    "maimai MiLK PLUS" to "MiLK PLUS",
+    "maimai FiNALE" to "FiNALE",
+    "maimai でらっくす" to "舞萌DX",
+    "maimai でらっくす PLUS" to "舞萌DX",
+    "maimai でらっくす Splash" to "舞萌DX 2021",
+    "maimai でらっくす Splash PLUS" to "舞萌DX 2021",
+    "maimai でらっくす UNiVERSE" to "舞萌DX 2022",
+    "maimai でらっくす UNiVERSE PLUS" to "舞萌DX 2022",
+    "maimai でらっくす FESTiVAL" to "舞萌DX 2023",
+    "maimai でらっくす FESTiVAL PLUS" to "舞萌DX 2023",
+    "maimai でらっくす BUDDiES" to "舞萌DX 2024",
+    "maimai でらっくす BUDDiES PLUS" to "舞萌DX 2024",
+    "maimai でらっくす PRiSM" to "舞萌DX 2025",
+    "maimai でらっくす PRiSM PLUS" to "舞萌DX 2026",
+    // 落雪接口的旧版标题（部分没有 maimai 前缀）。
+    "GreeN" to "GreeN",
+    "GreeN PLUS" to "GreeN PLUS",
+    "ORANGE" to "ORANGE",
+    "ORANGE PLUS" to "ORANGE PLUS",
+    "PiNK" to "PiNK",
+    "PiNK PLUS" to "PiNK PLUS",
+    "MURASAKi" to "MURASAKi",
+    "MURASAKi PLUS" to "MURASAKi PLUS",
+    "MiLK" to "MiLK",
+    "MiLK PLUS" to "MiLK PLUS",
+    "FiNALE" to "FiNALE",
+    "舞萌DX" to "舞萌DX",
+    "舞萌DX 2021" to "舞萌DX 2021",
+    "舞萌DX 2022" to "舞萌DX 2022",
+    "舞萌DX 2023" to "舞萌DX 2023",
+    "舞萌DX 2024" to "舞萌DX 2024",
+    "舞萌DX 2025" to "舞萌DX 2025",
+    "舞萌DX 2026" to "舞萌DX 2026",
+)
+
+fun normalizeVersion(raw: String): String {
+    val value = raw.trim()
+    if (value.isEmpty()) return value
+    value.toIntOrNull()?.let { number ->
+        val index = VERSION_BASE_NAMES.indexOfLast { it.first <= number }
+        if (index < 0) return value
+        val (base, name) = VERSION_BASE_NAMES[index]
+        // 只把落在已知版本区间内的细分版本号归组；未来新版本的基础号会原样保留，
+        // 等曲库刷新拿到正式版本名后再显示，避免错误并入上一个版本。
+        val upperExclusive = VERSION_BASE_NAMES.getOrNull(index + 1)?.first ?: (base + 100)
+        return if (number in base until upperExclusive) name else value
+    }
+    return LEGACY_VERSION_TITLES[value] ?: value
+}
+
+/** 国服 DX 时代版本（舞萌DX 及之后的年度版本）。 */
+fun isDxEraVersion(version: String): Boolean =
+    version == "舞萌DX" || version.startsWith("舞萌DX ") || version.contains("でらっくす")
+
+/** 筛选面板使用的紧凑版本名。 */
+fun shortVersionLabel(version: String): String = when (version) {
+    "maimai でらっくす", "maimai でらっくす PLUS" -> "舞萌DX"
+    else -> version
+        .removePrefix("maimai でらっくす ")
+        .removePrefix("maimai ")
+        .replace(" PLUS", "+")
+}
 
 fun coverUrl(songId: Int): String = "https://assets2.lxns.net/maimai/jacket/$songId.png"
 
