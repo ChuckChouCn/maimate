@@ -46,8 +46,13 @@ export interface BpmChangeInfo {
   bpm: number;
 }
 
-/** 连续相同节奏型的一段。count 为击打点数量（16分 ×4 表示 4 个点、3 个间隔）。 */
+/**
+ * 连续相同节奏型的一段。count 为击打点数量（16分 ×4 表示 4 个点、3 个间隔）。
+ * gap / hold 段不是节奏型，count 固定为 0。
+ */
 export interface RhythmRun {
+  /** rhythm = 可命名的节奏型；gap = 空隙；hold = Hold/Slide 覆盖的长条段。 */
+  kind: "rhythm" | "gap" | "hold";
   label: string;
   detail: string;
   count: number;
@@ -141,18 +146,23 @@ interface RhythmClass {
   detail: string;
 }
 
-/** 第一版朴素节奏分类：只按相邻击打间隔归类，不做附点/反拍/休止识别。 */
+/**
+ * 把相邻击打间隔归类为可命名的节奏型。
+ * 只接受标准细分；超过约一个四分音符的间隔返回 null，由调用方当作空隙处理。
+ */
 function classifyRhythmDelta(deltaBeats: number): RhythmClass | null {
   if (deltaBeats <= 0.001) return null;
-  if (deltaBeats >= 0.88) return { label: "4分及以下", detail: "≥1拍" };
-  if (deltaBeats >= 0.44 && deltaBeats <= 0.56) return { label: "8分", detail: "每拍2下" };
-  if (deltaBeats >= 0.29 && deltaBeats <= 0.37) return { label: "12分", detail: "每拍3下" };
-  if (deltaBeats >= 0.21 && deltaBeats <= 0.28) return { label: "16分", detail: "每拍4下" };
-  if (deltaBeats >= 0.14 && deltaBeats <= 0.19) return { label: "24分", detail: "每拍6下" };
   if (deltaBeats >= 0.02 && deltaBeats <= 0.135) {
     return { label: "32分+", detail: "每拍8下以上" };
   }
-  return { label: "切分", detail: "不规则" };
+  if (deltaBeats >= 0.14 && deltaBeats <= 0.19) return { label: "24分", detail: "每拍6下" };
+  if (deltaBeats >= 0.21 && deltaBeats <= 0.28) return { label: "16分", detail: "每拍4下" };
+  if (deltaBeats >= 0.29 && deltaBeats <= 0.37) return { label: "12分", detail: "每拍3下" };
+  if (deltaBeats >= 0.44 && deltaBeats <= 0.56) return { label: "8分", detail: "每拍2下" };
+  if (deltaBeats >= 0.88 && deltaBeats <= 1.12) return { label: "4分", detail: "每拍1下" };
+  if (deltaBeats <= 1.12) return { label: "切分", detail: "不规则" };
+  // 超过四分音符间隔：不是节奏型，是空隙 / 休止
+  return null;
 }
 
 interface BeatGroup {
@@ -160,6 +170,8 @@ interface BeatGroup {
   timingMs: number;
   measure: number;
   notes: Note[];
+  /** Hold / Slide / TouchHold 延续到的最晚拍；没有长条时等于 timing。 */
+  coveredUntil: number;
 }
 
 function groupBreakCount(notes: Note[]): number {
@@ -168,50 +180,153 @@ function groupBreakCount(notes: Note[]): number {
   return total;
 }
 
+/** Hold / Slide / TouchHold 延续到的最晚拍，用来区分“空隙”与“长条”。 */
+function groupCoveredUntilBeat(group: BeatGroup, timeline: TimingTimeline): number {
+  let until = group.timing;
+  for (const n of group.notes) {
+    if (isHoldStartNote(n) || isTouchHoldStartNote(n)) {
+      until = Math.max(until, n.timing + n.duration);
+    } else if (isSlideNote(n)) {
+      const delays = n.allDelayMs && n.allDelayMs.length > 0 ? n.allDelayMs : [n.delayMs ?? 0];
+      const durations =
+        n.allDurationMs && n.allDurationMs.length > 0 ? n.allDurationMs : [n.durationMs];
+      const pathCount = Math.max(delays.length, durations.length);
+      for (let i = 0; i < pathCount; i++) {
+        const endMs =
+          n.timingMs + (delays[i] ?? n.delayMs ?? 0) + (durations[i] ?? n.durationMs);
+        until = Math.max(until, timeline.beatFromMs(endMs));
+      }
+    }
+  }
+  return until;
+}
+
+function formatBeatLength(beats: number): string {
+  return `${Number(beats.toFixed(2))}拍`;
+}
+
+/** 慢速但重复出现的间隔仍然是一个节奏型（如每 2 拍一下）。 */
+function slowRhythmClass(beats: number): RhythmClass {
+  const rounded = Number(beats.toFixed(2));
+  if (Math.abs(rounded - 1.5) < 0.06) return { label: "附点4分", detail: "每1.5拍1下" };
+  if (Math.abs(rounded - 2) < 0.06) return { label: "2分", detail: "每2拍1下" };
+  if (Math.abs(rounded - 3) < 0.06) return { label: "附点2分", detail: "每3拍1下" };
+  if (Math.abs(rounded - 4) < 0.06) return { label: "全音符", detail: "每4拍1下" };
+  return { label: "慢速", detail: `每${formatBeatLength(rounded)}1下` };
+}
+
+interface RhythmInterval {
+  /** 前一个击打组在 beatGroups 中的下标 */
+  from: number;
+  /** 后一个击打组在 beatGroups 中的下标 */
+  to: number;
+  delta: number;
+  key: string;
+  cls: RhythmClass | null;
+  length: number;
+  /** 该区间是否被 Hold/Slide/TouchHold 覆盖 */
+  covered: boolean;
+}
+
 /**
  * 把相邻击打间隔压成连续节奏型。count 按击打点计：
  * 4 个连续 16 分点 → 16分 ×4（3 个 16 分间隔）。
+ *
+ * 规则：
+ * - 标准细分（4/8/12/16/24/32分）按相同间隔连续合并；
+ * - 一个节奏型至少要包含两个连续间隔（3 个击打点），单个间隔视为“间隔”，
+ *   不当作节奏型；
+ * - 超过一个四分音符的间隔，如果连续重复出现，仍然算慢速节奏型
+ *   （例如连续 2 拍一下 → 2分），不会被 Hold 或空隙切断；
+ * - 只有“孤立”的长间隔才单独处理：被 Hold/Slide/TouchHold 覆盖记为长条，
+ *   否则记为空隙。间隔、空隙和长条都不并入相邻节奏型。
  */
 export function buildRhythmRuns(beatGroups: BeatGroup[]): RhythmRun[] {
   if (beatGroups.length < 2) return [];
 
-  const runs: RhythmRun[] = [];
-  let current: RhythmRun | null = null;
-
-  for (let i = 1; i < beatGroups.length; i++) {
-    const prev = beatGroups[i - 1];
-    const curr = beatGroups[i];
+  const intervals: RhythmInterval[] = [];
+  for (let i = 0; i < beatGroups.length - 1; i++) {
+    const prev = beatGroups[i];
+    const curr = beatGroups[i + 1];
     const delta = curr.timing - prev.timing;
     if (delta <= 0.001) continue;
-    const cls = classifyRhythmDelta(delta);
-    if (!cls) continue;
 
-    if (current && current.label === cls.label) {
-      current.count += 1;
-      current.endBeat = curr.timing;
-      current.endMs = curr.timingMs;
-      current.hasEach = current.hasEach || curr.notes.length >= 2;
-      current.breakCount += groupBreakCount(curr.notes);
-      current.hasSlide = current.hasSlide || curr.notes.some(isSlideNote);
-      current.noteCount += curr.notes.length;
+    const cls = classifyRhythmDelta(delta);
+    const length = Number(delta.toFixed(2));
+    const covered = prev.coveredUntil >= curr.timing - 0.01;
+    const key = cls ? `class:${cls.label}` : `slow:${length}`;
+    intervals.push({ from: i, to: i + 1, delta, key, cls, length, covered });
+  }
+
+  const runs: RhythmRun[] = [];
+
+  const pushGroup = (a: number, b: number) => {
+    const group = intervals.slice(a, b + 1);
+    const from = group[0].from;
+    const to = group[group.length - 1].to;
+    const start = beatGroups[from];
+    const end = beatGroups[to];
+    const hitGroups = beatGroups.slice(from, to + 1);
+    const base = {
+      count: to - from + 1,
+      startBeat: start.timing,
+      startMs: start.timingMs,
+      endBeat: end.timing,
+      endMs: end.timingMs,
+      hasEach: hitGroups.some((g) => g.notes.length >= 2),
+      breakCount: hitGroups.reduce((sum, g) => sum + groupBreakCount(g.notes), 0),
+      hasSlide: hitGroups.some((g) => g.notes.some(isSlideNote)),
+      noteCount: hitGroups.reduce((sum, g) => sum + g.notes.length, 0),
+    };
+
+    const key = group[0].key;
+    if (group.length >= 2) {
+      // 至少两个连续相同间隔，才算一个完整的节奏型
+      if (key.startsWith("class:")) {
+        const cls = group[0].cls!;
+        runs.push({ kind: "rhythm", label: cls.label, detail: cls.detail, ...base });
+      } else {
+        const cls = slowRhythmClass(group[0].length);
+        runs.push({ kind: "rhythm", label: cls.label, detail: cls.detail, ...base });
+      }
+    } else if (key.startsWith("slow:") && group[0].covered) {
+      // 孤立的长间隔且被长条覆盖
+      runs.push({
+        kind: "hold",
+        label: "长条",
+        detail: formatBeatLength(group[0].length),
+        ...base,
+        count: 0,
+      });
+    } else if (key.startsWith("slow:")) {
+      // 孤立的长间隔
+      runs.push({
+        kind: "gap",
+        label: "空隙",
+        detail: formatBeatLength(group[0].length),
+        ...base,
+        count: 0,
+      });
     } else {
-      if (current) runs.push(current);
-      current = {
-        label: cls.label,
-        detail: cls.detail,
-        count: 2,
-        startBeat: prev.timing,
-        startMs: prev.timingMs,
-        endBeat: curr.timing,
-        endMs: curr.timingMs,
-        hasEach: prev.notes.length >= 2 || curr.notes.length >= 2,
-        breakCount: groupBreakCount(prev.notes) + groupBreakCount(curr.notes),
-        hasSlide: prev.notes.some(isSlideNote) || curr.notes.some(isSlideNote),
-        noteCount: prev.notes.length + curr.notes.length,
-      };
+      // 单个标准间隔：只是两个节奏型之间的连接，不显示成节奏型
+      runs.push({
+        kind: "gap",
+        label: "间隔",
+        detail: formatBeatLength(group[0].length),
+        ...base,
+        count: 0,
+      });
+    }
+  };
+
+  let groupStart = 0;
+  for (let i = 0; i < intervals.length; i++) {
+    if (i === intervals.length - 1 || intervals[i + 1].key !== intervals[groupStart].key) {
+      pushGroup(groupStart, i);
+      groupStart = i + 1;
     }
   }
-  if (current) runs.push(current);
+
   return runs;
 }
 
@@ -280,8 +395,13 @@ export function analyzeChart(
         timingMs: n.timingMs,
         measure: n.measure,
         notes: [n],
+        coveredUntil: n.timing,
       });
     }
+  }
+
+  for (const g of beatGroups) {
+    g.coveredUntil = groupCoveredUntilBeat(g, timeline);
   }
 
   let simultaneous = 0;

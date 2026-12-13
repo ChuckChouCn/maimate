@@ -188,6 +188,44 @@
       .ticker-item.current .ticker-detail {
         color: #f9a8d4;
       }
+      /* 空隙 / 长条段：弱化显示，与节奏型区分开 */
+      .ticker-item.gap {
+        background: rgba(148, 163, 184, 0.06);
+        color: #64748b;
+      }
+      .ticker-item.gap.current {
+        background: rgba(148, 163, 184, 0.14);
+        border-color: rgba(148, 163, 184, 0.45);
+        color: #cbd5e1;
+      }
+      .ticker-item.gap .ticker-detail {
+        color: #475569;
+      }
+      .ticker-item.gap.current .ticker-detail {
+        color: #94a3b8;
+      }
+      .ticker-item.gap .ticker-progress > i {
+        background: #94a3b8;
+      }
+      /* 长条（Hold / Slide）段：弱化但保留蓝色，和空隙区分 */
+      .ticker-item.hold {
+        background: rgba(56, 189, 248, 0.08);
+        color: #7dd3fc;
+      }
+      .ticker-item.hold.current {
+        background: rgba(56, 189, 248, 0.16);
+        border-color: rgba(56, 189, 248, 0.45);
+        color: #e0f2fe;
+      }
+      .ticker-item.hold .ticker-detail {
+        color: #38bdf8;
+      }
+      .ticker-item.hold.current .ticker-detail {
+        color: #7dd3fc;
+      }
+      .ticker-item.hold .ticker-progress > i {
+        background: #38bdf8;
+      }
       .ticker-progress {
         height: 2px;
         margin-top: 2px;
@@ -233,7 +271,7 @@
         display: none;
       }
     </style>
-    <script type="module" crossorigin src="/assets/chart-player/assets/index-B7YciUs8.js"></script>
+    <script type="module" crossorigin src="/assets/chart-player/assets/index-kHn_Tvfq.js"></script>
   </head>
   <body>
     <div id="app">

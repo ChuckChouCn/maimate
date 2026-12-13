@@ -83,14 +83,17 @@ export class RhythmTicker {
         continue;
       }
       if (i === 0 && index >= 0) item.classList.add("current");
+      if (run.kind !== "rhythm") item.classList.add(run.kind);
 
       const label = document.createElement("div");
       label.className = "ticker-label";
       label.textContent = run.label;
-      const count = document.createElement("span");
-      count.className = "count";
-      count.textContent = `×${run.count}`;
-      label.appendChild(count);
+      if (run.kind === "rhythm") {
+        const count = document.createElement("span");
+        count.className = "count";
+        count.textContent = `×${run.count}`;
+        label.appendChild(count);
+      }
 
       const detail = document.createElement("div");
       detail.className = "ticker-detail";
