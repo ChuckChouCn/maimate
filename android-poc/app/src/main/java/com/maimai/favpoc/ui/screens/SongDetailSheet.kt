@@ -80,6 +80,7 @@ data class SongDetailRequest(
     val slotId: String? = null,
     val initialChart: SelectedChart? = null,
     val initialTarget: Double? = null,
+    val chartType: ChartType? = null,
 )
 
 private enum class DetailPage { MAIN, PLAYLIST }
@@ -95,10 +96,19 @@ fun SongDetailSheet(
 ) {
     val song = request.song
     val settings by repo.settings.collectAsStateWithLifecycle()
+    val preferred = request.initialChart ?: chartPreference(settings, song.id)
+    // 详情页只展示一种谱面：优先跟随进入详情时的筛选/谱面上下文，
+    // 其次沿用这首歌上次手动选择的类型，最后默认 DX（没有 DX 谱时用标准谱）。
+    val typeFilter = request.initialChart?.type
+        ?.takeIf { song.chartsOf(it).isNotEmpty() }
+        ?: request.chartType?.takeIf { song.chartsOf(it).isNotEmpty() }
+        ?: preferred?.type?.takeIf { song.chartsOf(it).isNotEmpty() }
+        ?: if (song.chartsOf(ChartType.DX).isNotEmpty()) ChartType.DX else ChartType.SD
     val selection = rememberChartSelection(
         song = song,
-        initial = request.initialChart ?: chartPreference(settings, song.id),
+        initial = preferred,
         initialTarget = request.initialTarget ?: targetPreference(settings, song.id),
+        typeFilter = typeFilter,
     )
     val scoreMap = remember(scores) { scores.associateBy { it.key } }
     val context = LocalContext.current

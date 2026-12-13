@@ -400,7 +400,9 @@ private fun MainShell(viewModel: AppViewModel) {
                                 songs = songs,
                                 scores = scores,
                                 prober = prober,
-                                onOpenSong = { song -> detailRequest = SongDetailRequest(song = song) },
+                                onOpenSong = { song, chartType ->
+                                    detailRequest = SongDetailRequest(song = song, chartType = chartType)
+                                },
                             )
                             TabKey.PLAYLISTS -> PlaylistsScreen(
                                 repo = repo,

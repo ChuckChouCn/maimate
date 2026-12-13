@@ -119,8 +119,14 @@ fun rememberChartSelection(
     song: Song?,
     initial: SelectedChart? = null,
     initialTarget: Double = 100.5,
-): ChartSelectionState = remember(song?.id) {
-    ChartSelectionState(song = song, initial = initial, initialTarget = initialTarget)
+    typeFilter: ChartType? = null,
+): ChartSelectionState = remember(song?.id, typeFilter) {
+    ChartSelectionState(
+        song = song,
+        initial = initial,
+        initialTarget = initialTarget,
+        typeFilter = typeFilter,
+    )
 }
 
 @Composable

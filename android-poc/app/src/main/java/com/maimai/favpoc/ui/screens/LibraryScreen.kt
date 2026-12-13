@@ -146,7 +146,7 @@ fun LibraryScreen(
     songs: List<Song>,
     scores: List<ScoreRow>,
     prober: ProberRow?,
-    onOpenSong: (Song) -> Unit,
+    onOpenSong: (Song, ChartType?) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var typeFilterName by rememberSaveable { mutableStateOf(TypeFilter.ALL.name) }
@@ -533,7 +533,9 @@ fun LibraryScreen(
                         song = entry.song,
                         matchedTypes = entry.charts.mapTo(LinkedHashSet()) { it.type },
                         typeFilter = chartTypeArg,
-                        onClick = { onOpenSong(entry.song) },
+                        onClick = {
+                            onOpenSong(entry.song, entry.charts.map { it.type }.distinct().singleOrNull())
+                        },
                     )
                     Box(
                         modifier = Modifier

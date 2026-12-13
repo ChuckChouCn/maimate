@@ -213,6 +213,8 @@ fun isDxEraVersion(version: String): Boolean =
 
 /** 筛选面板使用的紧凑版本名。 */
 fun shortVersionLabel(version: String): String = when (version) {
+    "maimai" -> "maimai"
+    "maimai PLUS" -> "maimai+"
     "maimai でらっくす", "maimai でらっくす PLUS" -> "舞萌DX"
     else -> version
         .removePrefix("maimai でらっくす ")

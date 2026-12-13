@@ -50,4 +50,13 @@ class VersionNormalizationTest {
         assertFalse(isDxEraVersion("FiNALE"))
         assertFalse(isDxEraVersion("MiLK PLUS"))
     }
+
+    @Test
+    fun `compact version labels keep meaningful prefixes`() {
+        assertEquals("maimai", shortVersionLabel("maimai"))
+        assertEquals("maimai+", shortVersionLabel("maimai PLUS"))
+        assertEquals("GreeN+", shortVersionLabel("GreeN PLUS"))
+        assertEquals("舞萌DX", shortVersionLabel("舞萌DX"))
+        assertEquals("舞萌DX 2026", shortVersionLabel("舞萌DX 2026"))
+    }
 }
