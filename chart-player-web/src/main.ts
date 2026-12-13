@@ -121,6 +121,8 @@ let loopEndBeat: number | null = null;
 let ctxZeroTime: number | null = null;
 let rafLastTs = 0;
 let lastStateEmitTs = 0;
+let lastHudUpdateTs = 0;
+let lastAudioScheduleTs = 0;
 let wasPlayingBeforeScrub = false;
 let loadGeneration = 0;
 let currentMusicUrl: string | null = null;
@@ -130,6 +132,10 @@ let cachedMusicBuffer: AudioBuffer | null = null;
 let cachedUseNative = false;
 let useNativeAudio = false;
 let nativeStarted = false;
+/** 原生播放器 seek 完成前先别让画面继续跑，避免 seek 结束后画面回跳。 */
+let nativeStartWaitUntil = 0;
+/** seek 等待期间暂停打击音调度，否则音效会比音乐提前。 */
+let nativeClockHeld = false;
 const MEDIA_CACHE_NAME = "maidazi-media-v1";
 
 function applyFocusNodes() {
@@ -277,6 +283,8 @@ function stopMusicSource() {
     window.AndroidBridge?.nativeAudioPause?.();
   }
   nativeStarted = false;
+  nativeStartWaitUntil = 0;
+  nativeClockHeld = false;
   ctxZeroTime = null;
 }
 
@@ -305,15 +313,19 @@ function startAudioPlaybackFrom(beat: number) {
   const ctx = ensureAudioContext();
   const ms = timeline ? timeline.msFromBeat(beat) : 0;
   audioManager?.reset(ms, true);
+  lastAudioScheduleTs = 0;
 
   if (useNativeAudio) {
     ctxZeroTime = null;
+    nativeClockHeld = false;
     const targetSec = musicSecondsFromBeats(beat);
     if (targetSec >= 0) {
       nativeStarted = true;
+      nativeStartWaitUntil = performance.now() + 400;
       window.AndroidBridge?.nativeAudioPlay?.(targetSec, playbackSpeed, musicVolume);
     } else {
       nativeStarted = false;
+      nativeStartWaitUntil = 0;
       window.AndroidBridge?.nativeAudioSeek?.(0);
       window.AndroidBridge?.nativeAudioPause?.();
     }
@@ -371,12 +383,12 @@ const strip = new TaikoRhythmStrip(rhythmCanvas, {
   },
   onScrubMove: (beat) => {
     currentBeats = beat;
-    renderCurrentFrame();
+    renderCurrentFrame(true);
     emitPlaybackState(true);
   },
   onScrubEnd: (beat) => {
     currentBeats = beat;
-    renderCurrentFrame();
+    renderCurrentFrame(true);
     emitPlaybackState(true);
     if (wasPlayingBeforeScrub) {
       startPlayback();
@@ -408,15 +420,18 @@ function resizeCanvases() {
   renderer.resizeToSize(size, dpr);
   strip.resize();
   ticker.resize();
-  renderCurrentFrame();
+  renderCurrentFrame(true);
 }
 
 const ro = new ResizeObserver(() => resizeCanvases());
 ro.observe(stageWrapEl);
 window.addEventListener("resize", () => resizeCanvases());
 
-function updateHud() {
+function updateHud(force = false) {
   if (!chart || !timeline || !analysis) return;
+  const now = performance.now();
+  if (!force && now - lastHudUpdateTs < 32) return;
+  lastHudUpdateTs = now;
   const currentMs = timeline.msFromBeat(currentBeats);
   const liveBpm = timeline.bpmAtBeat(currentBeats);
   const divisor = timeline.divisorAtBeat(currentBeats);
@@ -437,7 +452,7 @@ function updateHud() {
   }
 }
 
-function renderCurrentFrame() {
+function renderCurrentFrame(forceHud = false) {
   if (!chart) {
     renderer.clear();
     renderer.renderJudgmentLine();
@@ -449,7 +464,7 @@ function renderCurrentFrame() {
   renderer.renderFrame(chart, currentBeats, 4);
   strip.render(currentBeats);
   ticker.render(currentBeats);
-  updateHud();
+  updateHud(forceHud);
 }
 
 function emitPlaybackState(force = false) {
@@ -489,7 +504,7 @@ function pausePlayback(emit = true) {
   isPlaying = false;
   stopMusicSource();
   audioManager?.reset(timeline ? timeline.msFromBeat(currentBeats) : 0, true);
-  renderCurrentFrame();
+  renderCurrentFrame(true);
   if (emit) emitPlaybackState(true);
 }
 
@@ -502,7 +517,7 @@ function seekToBeat(beat: number) {
   } else {
     audioManager?.reset(timeline.msFromBeat(currentBeats), true);
   }
-  renderCurrentFrame();
+  renderCurrentFrame(true);
   emitPlaybackState(true);
 }
 
@@ -511,20 +526,28 @@ function tick(ts: number) {
   if (!isPlaying || !chart || !timeline) return;
 
   if (useNativeAudio) {
-    const dtMs = Math.min(64, Math.max(0, ts - rafLastTs));
+    const dtMs = Math.min(250, Math.max(0, ts - rafLastTs));
     if (!nativeStarted) {
+      nativeClockHeld = false;
       const currentMs = timeline.msFromBeat(currentBeats) + dtMs * playbackSpeed;
       currentBeats = timeline.beatFromMs(currentMs);
       const sec = musicSecondsFromBeats(currentBeats);
       if (sec >= 0) {
         nativeStarted = true;
+        nativeStartWaitUntil = performance.now() + 400;
         window.AndroidBridge?.nativeAudioPlay?.(sec, playbackSpeed, musicVolume);
       }
     } else {
       const nativeSec = window.AndroidBridge?.getNativeAudioPositionSec?.() ?? -1;
       if (nativeSec >= 0) {
         currentBeats = Math.max(0, beatsFromMusicSeconds(nativeSec));
+        nativeStartWaitUntil = 0;
+        nativeClockHeld = false;
+      } else if (performance.now() < nativeStartWaitUntil) {
+        // 原生 seek 还没完成：先停在目标拍，等播放器真正开始后再接管时钟。
+        nativeClockHeld = true;
       } else {
+        nativeClockHeld = false;
         const currentMs = timeline.msFromBeat(currentBeats) + dtMs * playbackSpeed;
         currentBeats = timeline.beatFromMs(currentMs);
       }
@@ -533,14 +556,15 @@ function tick(ts: number) {
     const musicSec = (audioContext.currentTime - ctxZeroTime) * playbackSpeed;
     currentBeats = Math.max(0, beatsFromMusicSeconds(musicSec));
   } else {
-    const dtMs = Math.min(64, Math.max(0, ts - rafLastTs));
+    const dtMs = Math.min(250, Math.max(0, ts - rafLastTs));
     const currentMs = timeline.msFromBeat(currentBeats) + dtMs * playbackSpeed;
     currentBeats = timeline.beatFromMs(currentMs);
   }
   rafLastTs = ts;
 
   const currentMs = timeline.msFromBeat(currentBeats);
-  if (audioManager && audioEvents.length > 0) {
+  if (!nativeClockHeld && audioManager && audioEvents.length > 0 && ts - lastAudioScheduleTs >= 33) {
+    lastAudioScheduleTs = ts;
     audioManager.schedule(audioEvents, currentMs, playbackSpeed);
   }
 
@@ -622,7 +646,7 @@ function attachMusicBuffer(decoded: AudioBuffer) {
   wsolaPlayer?.setBuffer(decoded);
   const peaks = extractAudioEnvelope(decoded, 100);
   strip.setAudioEnvelope(peaks, 100, musicSecondsFromBeats);
-  renderCurrentFrame();
+  renderCurrentFrame(true);
 }
 
 async function openMediaCache(): Promise<Cache | null> {
@@ -1046,12 +1070,12 @@ window.ChartPlayer = {
   setHiSpeed: (hs) => {
     hiSpeed = Math.max(3.0, Math.min(9.5, hs));
     renderer.setHiSpeed(hiSpeed);
-    renderCurrentFrame();
+    renderCurrentFrame(true);
     emitPlaybackState(true);
   },
   setMirrorMode: (mode) => {
     renderer.setMirrorMode(mode);
-    renderCurrentFrame();
+    renderCurrentFrame(true);
   },
   setVolumes: (musicVol, answerVol, judgeVol) => {
     musicVolume = Math.max(0, Math.min(1, musicVol));
@@ -1068,7 +1092,7 @@ window.ChartPlayer = {
     loopStartBeat = startBeat;
     loopEndBeat = endBeat;
     strip.setLoopRange(startBeat, endBeat);
-    renderCurrentFrame();
+    renderCurrentFrame(true);
   },
 };
 

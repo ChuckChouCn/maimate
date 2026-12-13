@@ -234,8 +234,9 @@ interface RhythmInterval {
  *
  * 规则：
  * - 标准细分（4/8/12/16/24/32分）按相同间隔连续合并；
- * - 一个节奏型至少要包含两个连续间隔（3 个击打点），单个间隔视为“间隔”，
- *   不当作节奏型；
+ * - 单个标准间隔本身也是节奏型：两个 Tap 相隔半拍 → 8分 ×2；
+ * - 唯一的例外是“连接段”：某个孤立的标准间隔比它前后两个持续节奏型都慢，
+ *   说明它只是两个节奏型之间的过渡，记为“间隔”；
  * - 超过一个四分音符的间隔，如果连续重复出现，仍然算慢速节奏型
  *   （例如连续 2 拍一下 → 2分），不会被 Hold 或空隙切断；
  * - 只有“孤立”的长间隔才单独处理：被 Hold/Slide/TouchHold 覆盖记为长条，
@@ -258,12 +259,43 @@ export function buildRhythmRuns(beatGroups: BeatGroup[]): RhythmRun[] {
     intervals.push({ from: i, to: i + 1, delta, key, cls, length, covered });
   }
 
-  const runs: RhythmRun[] = [];
+  // 先把 key 相同的连续间隔归成一组，再根据前后组判断单间隔是不是连接段。
+  interface IntervalGroup {
+    start: number;
+    end: number;
+    delta: number;
+    key: string;
+    cls: RhythmClass | null;
+    length: number;
+  }
 
-  const pushGroup = (a: number, b: number) => {
-    const group = intervals.slice(a, b + 1);
-    const from = group[0].from;
-    const to = group[group.length - 1].to;
+  const groups: IntervalGroup[] = [];
+  let groupStart = 0;
+  for (let i = 0; i < intervals.length; i++) {
+    if (i === intervals.length - 1 || intervals[i + 1].key !== intervals[groupStart].key) {
+      const first = intervals[groupStart];
+      groups.push({
+        start: groupStart,
+        end: i,
+        delta: first.delta,
+        key: first.key,
+        cls: first.cls,
+        length: first.length,
+      });
+      groupStart = i + 1;
+    }
+  }
+
+  /** 至少两个连续间隔（3 个击打点）才算“持续节奏型”。 */
+  const isSustained = (g: IntervalGroup | undefined) => !!g && g.end > g.start;
+
+  const runs: RhythmRun[] = [];
+  for (let gi = 0; gi < groups.length; gi++) {
+    const group = groups[gi];
+    const first = intervals[group.start];
+    const last = intervals[group.end];
+    const from = first.from;
+    const to = last.to;
     const start = beatGroups[from];
     const end = beatGroups[to];
     const hitGroups = beatGroups.slice(from, to + 1);
@@ -279,51 +311,55 @@ export function buildRhythmRuns(beatGroups: BeatGroup[]): RhythmRun[] {
       noteCount: hitGroups.reduce((sum, g) => sum + g.notes.length, 0),
     };
 
-    const key = group[0].key;
-    if (group.length >= 2) {
-      // 至少两个连续相同间隔，才算一个完整的节奏型
-      if (key.startsWith("class:")) {
-        const cls = group[0].cls!;
+    if (group.key.startsWith("class:")) {
+      const cls = group.cls!;
+      if (isSustained(group)) {
         runs.push({ kind: "rhythm", label: cls.label, detail: cls.detail, ...base });
+        continue;
+      }
+
+      // 孤立的标准间隔：只有当它比前后两个持续节奏型都慢时，才只是连接段。
+      // 例如 8分群 → 1拍 → 16分群 的中间那一拍记“间隔”；
+      // 而两个 Tap 相隔半拍（前后都是单个间隔）仍然记 8分 ×2。
+      const prev = groups[gi - 1];
+      const next = groups[gi + 1];
+      const isConnector =
+        isSustained(prev) &&
+        isSustained(next) &&
+        group.delta > prev!.delta + 0.02 &&
+        group.delta > next!.delta + 0.02;
+      if (isConnector) {
+        runs.push({
+          kind: "gap",
+          label: "间隔",
+          detail: formatBeatLength(group.length),
+          ...base,
+          count: 0,
+        });
       } else {
-        const cls = slowRhythmClass(group[0].length);
         runs.push({ kind: "rhythm", label: cls.label, detail: cls.detail, ...base });
       }
-    } else if (key.startsWith("slow:") && group[0].covered) {
+    } else if (isSustained(group)) {
+      const cls = slowRhythmClass(group.length);
+      runs.push({ kind: "rhythm", label: cls.label, detail: cls.detail, ...base });
+    } else if (first.covered) {
       // 孤立的长间隔且被长条覆盖
       runs.push({
         kind: "hold",
         label: "长条",
-        detail: formatBeatLength(group[0].length),
-        ...base,
-        count: 0,
-      });
-    } else if (key.startsWith("slow:")) {
-      // 孤立的长间隔
-      runs.push({
-        kind: "gap",
-        label: "空隙",
-        detail: formatBeatLength(group[0].length),
+        detail: formatBeatLength(group.length),
         ...base,
         count: 0,
       });
     } else {
-      // 单个标准间隔：只是两个节奏型之间的连接，不显示成节奏型
+      // 孤立的长间隔
       runs.push({
         kind: "gap",
-        label: "间隔",
-        detail: formatBeatLength(group[0].length),
+        label: "空隙",
+        detail: formatBeatLength(group.length),
         ...base,
         count: 0,
       });
-    }
-  };
-
-  let groupStart = 0;
-  for (let i = 0; i < intervals.length; i++) {
-    if (i === intervals.length - 1 || intervals[i + 1].key !== intervals[groupStart].key) {
-      pushGroup(groupStart, i);
-      groupStart = i + 1;
     }
   }
 
@@ -592,18 +628,64 @@ export function analyzeChart(
   };
 }
 
-export function countProgressAtMs(chart: Chart, currentMs: number): LiveProgressCounters {
-  let comboHit = 0;
-  let breakHit = 0;
-  let unprotectedBreakHit = 0;
-  for (const n of chart.notes) {
-    if (!isComboNote(n)) continue;
-    if (n.timingMs <= currentMs) {
-      comboHit++;
-      const b = noteBreakStats(n);
-      breakHit += b.total;
-      unprotectedBreakHit += b.unprotected;
-    }
+interface ProgressIndex {
+  times: Float64Array;
+  combo: Int32Array;
+  brk: Int32Array;
+  unprot: Int32Array;
+}
+
+/** 谱面不变时，参与连击统计的音符前缀和只需计算一次。 */
+const progressIndexCache = new WeakMap<Chart, ProgressIndex>();
+
+function getProgressIndex(chart: Chart): ProgressIndex {
+  let index = progressIndexCache.get(chart);
+  if (index) return index;
+
+  const notes = chart.notes
+    .filter(isComboNote)
+    .slice()
+    .sort((a, b) => a.timingMs - b.timingMs);
+  const times = new Float64Array(notes.length);
+  const combo = new Int32Array(notes.length);
+  const brk = new Int32Array(notes.length);
+  const unprot = new Int32Array(notes.length);
+  let comboCount = 0;
+  let breakCount = 0;
+  let unprotCount = 0;
+  for (let i = 0; i < notes.length; i++) {
+    const n = notes[i];
+    const b = noteBreakStats(n);
+    comboCount++;
+    breakCount += b.total;
+    unprotCount += b.unprotected;
+    times[i] = n.timingMs;
+    combo[i] = comboCount;
+    brk[i] = breakCount;
+    unprot[i] = unprotCount;
   }
-  return { comboHit, breakHit, unprotectedBreakHit };
+
+  index = { times, combo, brk, unprot };
+  progressIndexCache.set(chart, index);
+  return index;
+}
+
+export function countProgressAtMs(chart: Chart, currentMs: number): LiveProgressCounters {
+  const index = getProgressIndex(chart);
+  let lo = 0;
+  let hi = index.times.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (index.times[mid] <= currentMs) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo === 0) {
+    return { comboHit: 0, breakHit: 0, unprotectedBreakHit: 0 };
+  }
+  const i = lo - 1;
+  return {
+    comboHit: index.combo[i],
+    breakHit: index.brk[i],
+    unprotectedBreakHit: index.unprot[i],
+  };
 }

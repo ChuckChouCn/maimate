@@ -34,6 +34,8 @@ export class TaikoRhythmStrip {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private groups: StripGroup[] = [];
+  /** 只保留有可见滑条带的组，避免每帧扫描整张谱面。 */
+  private slideGroups: StripGroup[] = [];
   private chart: Chart | null = null;
   private timeline: TimingTimeline | null = null;
   private zoom = 1.0;
@@ -72,6 +74,7 @@ export class TaikoRhythmStrip {
     this.onScrubMove = callbacks.onScrubMove;
     this.onScrubEnd = callbacks.onScrubEnd;
     this.bindPointer();
+    this.resize();
   }
 
   setZoom(zoom: number) {
@@ -124,6 +127,7 @@ export class TaikoRhythmStrip {
     this.chart = chart;
     this.timeline = timeline;
     this.groups = [];
+    this.slideGroups = [];
     if (!chart || !timeline) return;
 
     const comboNotes = chart.notes
@@ -213,6 +217,10 @@ export class TaikoRhythmStrip {
     }
 
     this.groups = rawGroups;
+    this.slideGroups = rawGroups.filter(
+      (g) => g.hasSlide && g.slideEndBeat > g.slideStartBeat + 0.02
+    );
+    this.resize();
   }
 
   resize() {
@@ -228,7 +236,6 @@ export class TaikoRhythmStrip {
 
   render(currentBeats: number) {
     this.currentBeatSnapshot = currentBeats;
-    this.resize();
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const width = this.canvas.width / dpr;
@@ -331,9 +338,7 @@ export class TaikoRhythmStrip {
     }
 
     // Slide lane: light-blue band from slide start to slide end
-    for (const g of this.groups) {
-      if (!g.hasSlide) continue;
-      if (g.slideEndBeat <= g.slideStartBeat + 0.02) continue;
+    for (const g of this.slideGroups) {
       if (g.slideEndBeat < minVisibleBeat || g.slideStartBeat > maxVisibleBeat) continue;
       const x1 = hitX + (g.slideStartBeat - currentBeats) * pxPerBeat;
       const x2 = hitX + (g.slideEndBeat - currentBeats) * pxPerBeat;
@@ -372,10 +377,12 @@ export class TaikoRhythmStrip {
     ctx.lineTo(hitX, height - 6);
     ctx.stroke();
 
-    // Draw notes right-to-left (so earlier notes sit on top near hitX)
-    for (let i = this.groups.length - 1; i >= 0; i--) {
+    // Draw notes right-to-left (so earlier notes sit on top near hitX).
+    // 只遍历可见区间，避免每帧扫描整张谱面。
+    const drawLo = this.lowerBoundGroupBeat(minVisibleBeat);
+    const drawHi = this.lowerBoundGroupBeat(maxVisibleBeat + 1e-6);
+    for (let i = drawHi - 1; i >= drawLo; i--) {
       const g = this.groups[i];
-      if (g.timing < minVisibleBeat || g.timing > maxVisibleBeat) continue;
       const x = hitX + (g.timing - currentBeats) * pxPerBeat;
       this.drawGroupGlyph(ctx, x, centerY, g);
     }
@@ -485,6 +492,17 @@ export class TaikoRhythmStrip {
       ctx.lineTo(x, y + 4);
       ctx.stroke();
     }
+  }
+
+  private lowerBoundGroupBeat(beats: number): number {
+    let lo = 0;
+    let hi = this.groups.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.groups[mid].timing < beats) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
   }
 
   private findNearestGroup(beats: number): StripGroup | null {

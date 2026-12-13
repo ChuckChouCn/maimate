@@ -147,6 +147,10 @@ class ChartPreviewActivity : ComponentActivity() {
     private val nativeLock = Any()
     private var nativePlayer: MediaPlayer? = null
     private var nativeSpeed = 1.0f
+    /** seekTo 是异步的；等 seek 完成后再 start，避免从旧位置先播一下。 */
+    private var nativeSeekPlayPending = false
+    private var nativePendingSpeed = 1.0f
+    private var nativePendingVolume = 1.0f
 
     private var activeTab by mutableStateOf(PreviewTab.ANALYSIS)
 
@@ -316,9 +320,21 @@ class ChartPreviewActivity : ComponentActivity() {
                                     setDataSource(file.absolutePath)
                                     prepare()
                                     setVolume(musicVol, musicVol)
+                                    setOnSeekCompleteListener {
+                                        synchronized(nativeLock) {
+                                            if (!nativeSeekPlayPending) return@synchronized
+                                            nativeSeekPlayPending = false
+                                            runCatching {
+                                                playbackParams = playbackParams.setSpeed(nativePendingSpeed)
+                                                setVolume(nativePendingVolume, nativePendingVolume)
+                                                if (!isPlaying) start()
+                                            }
+                                        }
+                                    }
                                 }
                                 nativePlayer = mp
                                 nativeSpeed = speed
+                                nativeSeekPlayPending = false
                                 true
                             }.getOrElse {
                                 releaseNativePlayerLocked()
@@ -332,12 +348,24 @@ class ChartPreviewActivity : ComponentActivity() {
                         synchronized(nativeLock) {
                             val mp = nativePlayer ?: return
                             runCatching {
-                                nativeSpeed = playbackSpeed.coerceIn(0.25f, 2.0f)
-                                mp.setVolume(volume.coerceIn(0f, 1f), volume.coerceIn(0f, 1f))
+                                val speed = playbackSpeed.coerceIn(0.25f, 2.0f)
+                                val vol = volume.coerceIn(0f, 1f)
+                                nativeSpeed = speed
+                                nativePendingSpeed = speed
+                                nativePendingVolume = vol
+                                mp.setVolume(vol, vol)
                                 val targetMs = (targetSec * 1000.0).roundToInt().coerceIn(0, max(0, mp.duration - 50))
-                                mp.seekTo(targetMs)
-                                mp.playbackParams = mp.playbackParams.setSpeed(nativeSpeed)
-                                if (!mp.isPlaying) mp.start()
+                                if (!mp.isPlaying && kotlin.math.abs(mp.currentPosition - targetMs) <= 120) {
+                                    // 已经停在目标位置，直接开始，避免 seek 回调带来的额外延迟。
+                                    nativeSeekPlayPending = false
+                                    mp.playbackParams = mp.playbackParams.setSpeed(speed)
+                                    mp.start()
+                                } else {
+                                    // 先暂停，等 seekTo 完成后再由 OnSeekCompleteListener 启动。
+                                    if (mp.isPlaying) mp.pause()
+                                    nativeSeekPlayPending = true
+                                    mp.seekTo(targetMs)
+                                }
                             }
                         }
                     }
@@ -345,6 +373,7 @@ class ChartPreviewActivity : ComponentActivity() {
                     @JavascriptInterface
                     fun nativeAudioPause() {
                         synchronized(nativeLock) {
+                            nativeSeekPlayPending = false
                             val mp = nativePlayer ?: return
                             runCatching { if (mp.isPlaying) mp.pause() }
                         }
@@ -353,6 +382,7 @@ class ChartPreviewActivity : ComponentActivity() {
                     @JavascriptInterface
                     fun nativeAudioSeek(targetSec: Double) {
                         synchronized(nativeLock) {
+                            nativeSeekPlayPending = false
                             val mp = nativePlayer ?: return
                             runCatching {
                                 val targetMs = (targetSec * 1000.0).roundToInt().coerceIn(0, max(0, mp.duration - 50))
@@ -367,6 +397,7 @@ class ChartPreviewActivity : ComponentActivity() {
                             val mp = nativePlayer ?: return
                             runCatching {
                                 nativeSpeed = playbackSpeed.coerceIn(0.25f, 2.0f)
+                                nativePendingSpeed = nativeSpeed
                                 if (mp.isPlaying) {
                                     mp.playbackParams = mp.playbackParams.setSpeed(nativeSpeed)
                                 }
@@ -380,6 +411,7 @@ class ChartPreviewActivity : ComponentActivity() {
                             val mp = nativePlayer ?: return
                             runCatching {
                                 val v = volume.coerceIn(0f, 1f)
+                                nativePendingVolume = v
                                 mp.setVolume(v, v)
                             }
                         }
@@ -554,6 +586,7 @@ class ChartPreviewActivity : ComponentActivity() {
     }
 
     private fun releaseNativePlayerLocked() {
+        nativeSeekPlayPending = false
         nativePlayer?.let { mp ->
             runCatching {
                 if (mp.isPlaying) mp.stop()

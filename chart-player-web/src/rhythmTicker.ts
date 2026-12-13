@@ -19,6 +19,8 @@ export class RhythmTicker {
   /** 每个 item 的 offsetLeft，setRuns 后缓存，避免每帧读布局。 */
   private offsets: number[] = [];
   private lastIndex = -2;
+  private lastFollowIndex = -2;
+  private lastFollowTs = 0;
   private onSeek?: (beat: number) => void;
 
   private manualScrollUntil = 0;
@@ -78,6 +80,8 @@ export class RhythmTicker {
     this.fills = [];
     this.offsets = [];
     this.lastIndex = -2;
+    this.lastFollowIndex = -2;
+    this.lastFollowTs = 0;
     this.manualScrollUntil = 0;
     this.el.innerHTML = "";
 
@@ -129,6 +133,8 @@ export class RhythmTicker {
   resize() {
     if (this.items.length === 0) return;
     this.offsets = this.items.map((item) => item.offsetLeft);
+    // 布局变化后立即按新偏移重新对齐一次。
+    this.lastFollowTs = 0;
   }
 
   render(currentBeats: number, force = false) {
@@ -160,7 +166,14 @@ export class RhythmTicker {
     }
 
     if (performance.now() >= this.manualScrollUntil) {
-      this.follow(index, progress);
+      const now = performance.now();
+      // 播放时每帧写 scrollLeft 在 Android WebView 上很贵；30fps 足够平滑，
+      // 切歌/跳转时仍然立即对齐。
+      if (index !== this.lastFollowIndex || now - this.lastFollowTs >= 32) {
+        this.lastFollowIndex = index;
+        this.lastFollowTs = now;
+        this.follow(index, progress);
+      }
     }
   }
 
@@ -175,7 +188,7 @@ export class RhythmTicker {
     const itemLeft = this.offsets[index] ?? item.offsetLeft;
     const nextLeft = this.offsets[index + 1] ?? itemLeft;
     const target = Math.max(0, itemLeft + (nextLeft - itemLeft) * progress - ANCHOR_X);
-    if (Math.abs(this.el.scrollLeft - target) > 0.5) {
+    if (Math.abs(this.el.scrollLeft - target) > 1.0) {
       this.el.scrollLeft = target;
     }
   }
