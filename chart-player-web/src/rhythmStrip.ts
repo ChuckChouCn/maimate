@@ -2,10 +2,7 @@ import {
   type Chart,
   type Note,
   TimingTimeline,
-  isHoldStartNote,
   isSlideNote,
-  isTouchNote,
-  isTouchHoldStartNote,
 } from "@lxns-network/maimai-chart-engine";
 import { isComboNote, noteBreakStats } from "./analysis";
 
@@ -18,10 +15,19 @@ export interface StripGroup {
   hasUnprotectedBreak: boolean;
   hasEx: boolean;
   hasSlide: boolean;
-  hasHold: boolean;
-  hasTouch: boolean;
-  sustainEndBeat: number;
+  /** 星星真正开始滑动的时刻（拍）；非滑条与 timing 相同 */
+  slideStartBeat: number;
+  /** 星星滑行结束时刻（拍） */
+  slideEndBeat: number;
   equiv16thBpm: number;
+}
+
+/** 把秒数格式化为 m:ss（负数按 0 处理）。 */
+export function formatClock(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
 export class TaikoRhythmStrip {
@@ -36,6 +42,7 @@ export class TaikoRhythmStrip {
   private audioPeaks: Float32Array | null = null;
   private audioBucketsPerSec = 100;
   private secFromBeatFn: ((beat: number) => number) | null = null;
+  private timeSecFromBeatFn: ((beat: number) => number) | null = null;
 
   private isDragging = false;
   private dragStartX = 0;
@@ -90,6 +97,11 @@ export class TaikoRhythmStrip {
     this.secFromBeatFn = secFromBeat;
   }
 
+  /** 时间轴使用的时间映射（与音频播放时间对齐，第 1 小节 = 歌曲 0:00）。 */
+  setTimeMapper(secFromBeat: ((beat: number) => number) | null) {
+    this.timeSecFromBeatFn = secFromBeat;
+  }
+
   stepNoteGroupBeat(currentBeats: number, delta: number): number | null {
     if (this.groups.length === 0) return null;
     if (delta > 0) {
@@ -122,19 +134,33 @@ export class TaikoRhythmStrip {
     const rawGroups: StripGroup[] = [];
     for (const n of comboNotes) {
       const brk = noteBreakStats(n);
-      let sustainEndBeat = n.timing;
-      if (isHoldStartNote(n)) {
-        sustainEndBeat = Math.max(sustainEndBeat, n.timing + n.duration);
-      } else if (isTouchHoldStartNote(n)) {
-        sustainEndBeat = Math.max(sustainEndBeat, n.timing + n.duration);
-      } else if (isSlideNote(n)) {
-        const delayMs = n.delayMs ?? 0;
-        const endMs = n.timingMs + delayMs + n.durationMs;
-        sustainEndBeat = Math.max(sustainEndBeat, timeline.beatFromMs(endMs));
-      }
+      const isEx = ("isEx" in n && Boolean(n.isEx)) || false;
 
-      const isEx =
-        ("isEx" in n && Boolean(n.isEx)) || false;
+      let slideStartBeat = n.timing;
+      let slideEndBeat = n.timing;
+      if (isSlideNote(n)) {
+        const delays =
+          n.allDelayMs && n.allDelayMs.length > 0 ? n.allDelayMs : [n.delayMs ?? 0];
+        const durations =
+          n.allDurationMs && n.allDurationMs.length > 0 ? n.allDurationMs : [n.durationMs];
+        const pathCount = Math.max(delays.length, durations.length);
+        let minDelayMs = Infinity;
+        let maxEndMs = -Infinity;
+        for (let i = 0; i < pathCount; i++) {
+          const delayMs = delays[i] ?? n.delayMs ?? 0;
+          const durationMs = durations[i] ?? n.durationMs ?? 0;
+          minDelayMs = Math.min(minDelayMs, delayMs);
+          maxEndMs = Math.max(maxEndMs, n.timingMs + delayMs + durationMs);
+        }
+        if (!Number.isFinite(minDelayMs)) minDelayMs = n.delayMs ?? 0;
+        if (!Number.isFinite(maxEndMs)) {
+          maxEndMs = n.timingMs + (n.delayMs ?? 0) + (n.durationMs ?? 0);
+        }
+        slideStartBeat = timeline.beatFromMs(n.timingMs + minDelayMs);
+        slideEndBeat = timeline.beatFromMs(Math.max(n.timingMs, maxEndMs));
+        slideStartBeat = Math.max(n.timing, slideStartBeat);
+        slideEndBeat = Math.max(slideStartBeat, slideEndBeat);
+      }
 
       const last = rawGroups[rawGroups.length - 1];
       if (last && Math.abs(n.timingMs - last.timingMs) <= 1.5) {
@@ -143,10 +169,16 @@ export class TaikoRhythmStrip {
         last.hasBreak = last.hasBreak || brk.total > 0;
         last.hasUnprotectedBreak = last.hasUnprotectedBreak || brk.unprotected > 0;
         last.hasEx = last.hasEx || isEx;
-        last.hasSlide = last.hasSlide || isSlideNote(n);
-        last.hasHold = last.hasHold || isHoldStartNote(n) || isTouchHoldStartNote(n);
-        last.hasTouch = last.hasTouch || isTouchNote(n) || isTouchHoldStartNote(n);
-        last.sustainEndBeat = Math.max(last.sustainEndBeat, sustainEndBeat);
+        if (isSlideNote(n)) {
+          if (last.hasSlide) {
+            last.slideStartBeat = Math.min(last.slideStartBeat, slideStartBeat);
+            last.slideEndBeat = Math.max(last.slideEndBeat, slideEndBeat);
+          } else {
+            last.slideStartBeat = slideStartBeat;
+            last.slideEndBeat = slideEndBeat;
+          }
+          last.hasSlide = true;
+        }
       } else {
         rawGroups.push({
           timing: n.timing,
@@ -157,9 +189,8 @@ export class TaikoRhythmStrip {
           hasUnprotectedBreak: brk.unprotected > 0,
           hasEx: isEx,
           hasSlide: isSlideNote(n),
-          hasHold: isHoldStartNote(n) || isTouchHoldStartNote(n),
-          hasTouch: isTouchNote(n) || isTouchHoldStartNote(n),
-          sustainEndBeat,
+          slideStartBeat,
+          slideEndBeat,
           equiv16thBpm: n.bpm / 4,
         });
       }
@@ -272,11 +303,11 @@ export class TaikoRhythmStrip {
     ctx.lineTo(width, centerY);
     ctx.stroke();
 
-    // Beat & measure gridlines
+    // Beat & measure gridlines, plus a measure + time ruler
     const firstBeat = Math.max(0, Math.floor(minVisibleBeat));
     const lastBeat = Math.ceil(maxVisibleBeat);
+    const rulerBottom = height - 14;
     ctx.textAlign = "center";
-    ctx.font = "700 9px system-ui, sans-serif";
     for (let b = firstBeat; b <= lastBeat; b++) {
       const x = hitX + (b - currentBeats) * pxPerBeat;
       const isMeasure = b % 4 === 0 && b >= 4;
@@ -284,34 +315,45 @@ export class TaikoRhythmStrip {
       ctx.lineWidth = isMeasure ? 1.3 : 1;
       ctx.beginPath();
       ctx.moveTo(x, isMeasure ? 14 : 20);
-      ctx.lineTo(x, height - 6);
+      ctx.lineTo(x, rulerBottom);
       ctx.stroke();
       if (isMeasure) {
         const measureNum = Math.floor(b / 4);
         ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
+        ctx.font = "700 9px system-ui, sans-serif";
         ctx.fillText(String(measureNum), x, 11);
+        if (this.timeSecFromBeatFn) {
+          ctx.fillStyle = "rgba(148, 163, 184, 0.95)";
+          ctx.font = "700 8px system-ui, sans-serif";
+          ctx.fillText(formatClock(this.timeSecFromBeatFn(b)), x, height - 3);
+        }
       }
     }
 
-    // Draw sustain bars (behind note heads)
+    // Slide lane: light-blue band from slide start to slide end
     for (const g of this.groups) {
-      if (g.sustainEndBeat <= g.timing + 0.05) continue;
-      if (g.sustainEndBeat < minVisibleBeat || g.timing > maxVisibleBeat) continue;
-      const x1 = hitX + (g.timing - currentBeats) * pxPerBeat;
-      const x2 = hitX + (g.sustainEndBeat - currentBeats) * pxPerBeat;
-      const barH = 10;
-      ctx.fillStyle = g.hasSlide
-        ? "rgba(56, 189, 248, 0.35)"
-        : g.hasBreak
-        ? "rgba(249, 115, 22, 0.38)"
-        : "rgba(168, 85, 247, 0.42)";
-      ctx.strokeStyle = g.hasSlide
-        ? "rgba(56, 189, 248, 0.8)"
-        : g.hasBreak
-        ? "rgba(249, 115, 22, 0.85)"
-        : "rgba(192, 132, 252, 0.85)";
+      if (!g.hasSlide) continue;
+      if (g.slideEndBeat <= g.slideStartBeat + 0.02) continue;
+      if (g.slideEndBeat < minVisibleBeat || g.slideStartBeat > maxVisibleBeat) continue;
+      const x1 = hitX + (g.slideStartBeat - currentBeats) * pxPerBeat;
+      const x2 = hitX + (g.slideEndBeat - currentBeats) * pxPerBeat;
+      const barH = 12;
+      ctx.fillStyle = "rgba(56, 189, 248, 0.20)";
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.75)";
       ctx.lineWidth = 1.2;
-      this.roundRect(ctx, x1, centerY - barH / 2, Math.max(6, x2 - x1), barH, 5);
+      this.roundRect(ctx, x1, centerY - barH / 2, Math.max(6, x2 - x1), barH, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      // Light-blue circle marking the slide start beat. Drawn larger than a hit
+      // note and underneath it, so the circle stays visible even when another
+      // hit lands on the same beat.
+      const startX = hitX + (g.slideStartBeat - currentBeats) * pxPerBeat;
+      ctx.fillStyle = "rgba(125, 211, 252, 0.55)";
+      ctx.strokeStyle = "rgba(186, 230, 253, 0.95)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(startX, centerY, 13.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -385,7 +427,7 @@ export class TaikoRhythmStrip {
     y: number,
     g: StripGroup
   ) {
-    const r = g.hasBreak ? 12.5 : g.hasEach ? 11.5 : 10.5;
+    const r = g.hasBreak || g.hasEach ? 12 : 10.5;
 
     // EX glow aura
     if (g.hasEx) {
@@ -396,40 +438,22 @@ export class TaikoRhythmStrip {
       ctx.stroke();
     }
 
-    // EACH / Simultaneous golden ring
-    if (g.hasEach) {
+    // Break + double can overlap. Keep the orange fill for Break and add the
+    // yellow double ring so both readings stay visible at the same time.
+    if (g.hasBreak && g.hasEach) {
       ctx.strokeStyle = "#FACC15";
       ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.arc(x, y, r + 2, 0, Math.PI * 2);
+      ctx.arc(x, y, r + 2.5, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // Core fill color
-    let fill = "#2563EB"; // Tap blue
+    // Every hit is red by default. Only Break and double press change the fill.
+    let fill = "#EF4444";
     if (g.hasBreak) {
-      fill = "#F97316"; // Break orange-red
-    } else if (g.hasSlide) {
-      fill = "#EC4899"; // Slide star pink
-    } else if (g.hasTouch && !g.hasHold) {
-      fill = "#06B6D4"; // Touch cyan
-    } else if (g.hasHold) {
-      fill = "#A855F7"; // Hold purple
-    }
-
-    if (g.hasTouch && !g.hasBreak && !g.hasSlide && !g.hasEach) {
-      // Diamond for touch
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = fill;
-      ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 1.8;
-      this.roundRect(ctx, -8.5, -8.5, 17, 17, 3);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-      return;
+      fill = "#F97316"; // 绝赞 / Break
+    } else if (g.hasEach) {
+      fill = "#FACC15"; // 双压 / 多押
     }
 
     ctx.fillStyle = fill;
@@ -440,36 +464,25 @@ export class TaikoRhythmStrip {
     ctx.fill();
     ctx.stroke();
 
-    // Inner symbol for quick reading (like v.awmc.cc)
-    ctx.strokeStyle = "#FFFFFF";
-    ctx.fillStyle = "#FFFFFF";
+    // Inner symbol for quick reading
+    const symbolColor = fill === "#FACC15" ? "#713F12" : "#FFFFFF";
+    ctx.fillStyle = symbolColor;
+    ctx.strokeStyle = symbolColor;
     ctx.lineWidth = 1.6;
     if (g.hasUnprotectedBreak) {
-      // Exclamation / bold ring for unprotected break
-      ctx.fillStyle = "#FEF08A";
+      // Exclamation for unprotected break
       ctx.font = "900 11px system-ui, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("!", x, y + 0.5);
       ctx.textBaseline = "alphabetic";
-    } else if (g.hasSlide) {
-      // Star dot
-      ctx.beginPath();
-      ctx.arc(x, y, 3.2, 0, Math.PI * 2);
-      ctx.fill();
     } else if (g.hasEach) {
-      // Cross "+"
+      // Cross "+" for simultaneous presses
       ctx.beginPath();
       ctx.moveTo(x - 4, y);
       ctx.lineTo(x + 4, y);
       ctx.moveTo(x, y - 4);
       ctx.lineTo(x, y + 4);
-      ctx.stroke();
-    } else {
-      // Dash "-"
-      ctx.beginPath();
-      ctx.moveTo(x - 4, y);
-      ctx.lineTo(x + 4, y);
       ctx.stroke();
     }
   }

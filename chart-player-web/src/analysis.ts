@@ -46,6 +46,21 @@ export interface BpmChangeInfo {
   bpm: number;
 }
 
+/** 连续相同节奏型的一段。count 为击打点数量（16分 ×4 表示 4 个点、3 个间隔）。 */
+export interface RhythmRun {
+  label: string;
+  detail: string;
+  count: number;
+  startBeat: number;
+  endBeat: number;
+  startMs: number;
+  endMs: number;
+  hasEach: boolean;
+  breakCount: number;
+  hasSlide: boolean;
+  noteCount: number;
+}
+
 export interface ChartAnalysis {
   title: string;
   artist: string;
@@ -69,6 +84,7 @@ export interface ChartAnalysis {
   subdivisions: SubdivisionStats[];
   measureDensities: MeasureDensity[];
   peakSections: PeakSection[];
+  rhythmRuns: RhythmRun[];
   patterns: string[];
   rawInote: string;
 }
@@ -118,6 +134,85 @@ export function classifyBeatDelta(deltaBeats: number): string {
   if (deltaBeats >= 0.14 && deltaBeats <= 0.19) return "24分";
   if (deltaBeats < 0.14) return "32分+";
   return "切分/复合";
+}
+
+interface RhythmClass {
+  label: string;
+  detail: string;
+}
+
+/** 第一版朴素节奏分类：只按相邻击打间隔归类，不做附点/反拍/休止识别。 */
+function classifyRhythmDelta(deltaBeats: number): RhythmClass | null {
+  if (deltaBeats <= 0.001) return null;
+  if (deltaBeats >= 0.88) return { label: "4分及以下", detail: "≥1拍" };
+  if (deltaBeats >= 0.44 && deltaBeats <= 0.56) return { label: "8分", detail: "每拍2下" };
+  if (deltaBeats >= 0.29 && deltaBeats <= 0.37) return { label: "12分", detail: "每拍3下" };
+  if (deltaBeats >= 0.21 && deltaBeats <= 0.28) return { label: "16分", detail: "每拍4下" };
+  if (deltaBeats >= 0.14 && deltaBeats <= 0.19) return { label: "24分", detail: "每拍6下" };
+  if (deltaBeats >= 0.02 && deltaBeats <= 0.135) {
+    return { label: "32分+", detail: "每拍8下以上" };
+  }
+  return { label: "切分", detail: "不规则" };
+}
+
+interface BeatGroup {
+  timing: number;
+  timingMs: number;
+  measure: number;
+  notes: Note[];
+}
+
+function groupBreakCount(notes: Note[]): number {
+  let total = 0;
+  for (const n of notes) total += noteBreakStats(n).total;
+  return total;
+}
+
+/**
+ * 把相邻击打间隔压成连续节奏型。count 按击打点计：
+ * 4 个连续 16 分点 → 16分 ×4（3 个 16 分间隔）。
+ */
+export function buildRhythmRuns(beatGroups: BeatGroup[]): RhythmRun[] {
+  if (beatGroups.length < 2) return [];
+
+  const runs: RhythmRun[] = [];
+  let current: RhythmRun | null = null;
+
+  for (let i = 1; i < beatGroups.length; i++) {
+    const prev = beatGroups[i - 1];
+    const curr = beatGroups[i];
+    const delta = curr.timing - prev.timing;
+    if (delta <= 0.001) continue;
+    const cls = classifyRhythmDelta(delta);
+    if (!cls) continue;
+
+    if (current && current.label === cls.label) {
+      current.count += 1;
+      current.endBeat = curr.timing;
+      current.endMs = curr.timingMs;
+      current.hasEach = current.hasEach || curr.notes.length >= 2;
+      current.breakCount += groupBreakCount(curr.notes);
+      current.hasSlide = current.hasSlide || curr.notes.some(isSlideNote);
+      current.noteCount += curr.notes.length;
+    } else {
+      if (current) runs.push(current);
+      current = {
+        label: cls.label,
+        detail: cls.detail,
+        count: 2,
+        startBeat: prev.timing,
+        startMs: prev.timingMs,
+        endBeat: curr.timing,
+        endMs: curr.timingMs,
+        hasEach: prev.notes.length >= 2 || curr.notes.length >= 2,
+        breakCount: groupBreakCount(prev.notes) + groupBreakCount(curr.notes),
+        hasSlide: prev.notes.some(isSlideNote) || curr.notes.some(isSlideNote),
+        noteCount: prev.notes.length + curr.notes.length,
+      };
+    }
+  }
+  if (current) runs.push(current);
+  return runs;
 }
 
 export function extractRawInote(simaiText: string, difficulty: number): string {
@@ -174,7 +269,7 @@ export function analyzeChart(
   comboNotes.sort((a, b) => a.timingMs - b.timingMs);
 
   // Group by simultaneous timing (within 1.5ms)
-  const beatGroups: { timing: number; timingMs: number; measure: number; notes: Note[] }[] = [];
+  const beatGroups: BeatGroup[] = [];
   for (const n of comboNotes) {
     const last = beatGroups[beatGroups.length - 1];
     if (last && Math.abs(n.timingMs - last.timingMs) <= 1.5) {
@@ -193,6 +288,8 @@ export function analyzeChart(
   for (const g of beatGroups) {
     if (g.notes.length >= 2) simultaneous++;
   }
+
+  const rhythmRuns = buildRhythmRuns(beatGroups);
 
   // Inter-group beat delta classification
   const subdivCounts = new Map<string, number>();
@@ -369,6 +466,7 @@ export function analyzeChart(
     subdivisions,
     measureDensities,
     peakSections,
+    rhythmRuns,
     patterns,
     rawInote: extractRawInote(simaiText, difficulty),
   };

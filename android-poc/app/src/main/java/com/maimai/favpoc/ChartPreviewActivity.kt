@@ -22,11 +22,9 @@ import android.widget.LinearLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +35,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -65,10 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -241,7 +235,8 @@ class ChartPreviewActivity : ComponentActivity() {
             dm.widthPixels - (32 * density).roundToInt(),
             (dm.heightPixels * 0.36f).roundToInt(),
         )
-        val stripReservePx = (88 * density).roundToInt()
+        // Rhythm strip + text rhythm ticker need room below the circular chart.
+        val stripReservePx = (152 * density).roundToInt()
         val playerHeightPx = maxStageSide + stripReservePx
 
         val webContainer = FrameLayout(this).apply {
@@ -437,7 +432,6 @@ class ChartPreviewActivity : ComponentActivity() {
             setContent {
                 MaiMateTheme {
                     PreviewBottomSection(
-                        song = song,
                         analysis = analysis,
                         playback = playback,
                         errorMsg = errorMsg,
@@ -499,7 +493,6 @@ class ChartPreviewActivity : ComponentActivity() {
                         loopEndBeat = loopEndBeat,
                         onSetLoop = ::applyLoop,
                         onPracticePeak = ::practicePeakSection,
-                        onSeekBeat = { beat -> evalJs("window.ChartPlayer?.seekBeat($beat)") },
                         onJumpAndScrollTop = { beat ->
                             evalJs("window.ChartPlayer?.seekBeat($beat)")
                             previewScrollView?.smoothScrollTo(0, 0)
@@ -863,7 +856,6 @@ private fun PreviewHeaderSection(
 
 @Composable
 private fun PreviewBottomSection(
-    song: Song,
     analysis: ChartAnalysisData?,
     playback: PlaybackStateData,
     errorMsg: String?,
@@ -893,7 +885,6 @@ private fun PreviewBottomSection(
     loopEndBeat: Double?,
     onSetLoop: (Double?, Double?) -> Unit,
     onPracticePeak: (PeakSectionData) -> Unit,
-    onSeekBeat: (Double) -> Unit,
     onJumpAndScrollTop: (Double) -> Unit,
     onStepMeasure: (Int) -> Unit,
     onStepNote: (Int) -> Unit,
@@ -904,16 +895,6 @@ private fun PreviewBottomSection(
             .fillMaxWidth()
             .background(LightBg),
     ) {
-        if (analysis != null && analysis.measureDensities.isNotEmpty()) {
-            MeasureDensityScrubber(
-                analysis = analysis,
-                currentBeats = playback.currentBeats,
-                loopStartBeat = loopStartBeat,
-                loopEndBeat = loopEndBeat,
-                onSeekBeat = onSeekBeat,
-            )
-        }
-
         TransportBar(
             playback = playback,
             speed = speed,
@@ -1087,75 +1068,6 @@ private fun PreviewBottomSection(
                 )
             }
             Spacer(Modifier.height(16.dp))
-        }
-    }
-}
-
-@Composable
-private fun MeasureDensityScrubber(
-    analysis: ChartAnalysisData,
-    currentBeats: Double,
-    loopStartBeat: Double?,
-    loopEndBeat: Double?,
-    onSeekBeat: (Double) -> Unit,
-) {
-    val densities = analysis.measureDensities
-    val maxNps = remember(densities) { max(4.0, densities.maxOfOrNull { it.nps } ?: 8.0) }
-    val totalBeats = max(4.0, (analysis.measures + 1) * 4.0)
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-            .height(32.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(LightCard)
-            .border(0.7.dp, Color(0xFF0F172A).copy(alpha = 0.08f), RoundedCornerShape(10.dp))
-            .pointerInput(totalBeats) {
-                detectTapGestures { offset ->
-                    val ratio = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                    onSeekBeat(ratio * totalBeats)
-                }
-            }
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val count = densities.size.coerceAtLeast(1)
-            val barW = size.width / count.toFloat()
-
-            if (loopStartBeat != null && loopEndBeat != null && loopEndBeat > loopStartBeat) {
-                val x1 = ((loopStartBeat / totalBeats) * size.width).toFloat()
-                val x2 = ((loopEndBeat / totalBeats) * size.width).toFloat()
-                drawRect(
-                    color = Pink.copy(alpha = 0.22f),
-                    topLeft = Offset(x1, 0f),
-                    size = Size(max(2f, x2 - x1), size.height),
-                )
-            }
-
-            densities.forEachIndexed { idx, d ->
-                val frac = (d.nps / maxNps).toFloat().coerceIn(0.08f, 1f)
-                val barH = size.height * frac
-                val color = when {
-                    d.unprotectedBreakCount > 0 -> Color(0xFFF97316)
-                    d.nps >= maxNps * 0.78 -> Pink
-                    d.nps >= maxNps * 0.45 -> Sky
-                    else -> Color(0xFF475569)
-                }
-                drawRect(
-                    color = color,
-                    topLeft = Offset(idx * barW + 0.5f, size.height - barH),
-                    size = Size(max(1f, barW - 1f), barH),
-                )
-            }
-
-            val headX = ((currentBeats / totalBeats) * size.width).toFloat().coerceIn(0f, size.width)
-            drawLine(
-                color = Color(0xFF0F172A),
-                start = Offset(headX, 0f),
-                end = Offset(headX, size.height),
-                strokeWidth = 2.dp.toPx(),
-            )
         }
     }
 }

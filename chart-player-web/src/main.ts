@@ -11,7 +11,8 @@ import {
   type PreparedAudioEvent,
 } from "@lxns-network/maimai-chart-engine";
 import { analyzeChart, countProgressAtMs, type ChartAnalysis } from "./analysis";
-import { TaikoRhythmStrip } from "./rhythmStrip";
+import { TaikoRhythmStrip, formatClock } from "./rhythmStrip";
+import { RhythmTicker } from "./rhythmTicker";
 import { WsolaPlayer } from "./wsolaPlayer";
 
 type ListeningFocusMode = "normal" | "vocal" | "drum";
@@ -64,6 +65,7 @@ declare global {
 const stageEl = document.getElementById("stage") as HTMLDivElement;
 const chartCanvas = document.getElementById("chart-canvas") as HTMLCanvasElement;
 const rhythmCanvas = document.getElementById("rhythm-canvas") as HTMLCanvasElement;
+const tickerEl = document.getElementById("rhythm-ticker") as HTMLDivElement;
 const loadingMask = document.getElementById("loading-mask") as HTMLDivElement;
 const loadingText = document.getElementById("loading-text") as HTMLDivElement;
 const hudBpm = document.getElementById("hud-bpm") as HTMLDivElement;
@@ -381,6 +383,7 @@ const strip = new TaikoRhythmStrip(rhythmCanvas, {
     }
   },
 });
+const ticker = new RhythmTicker(tickerEl);
 
 const ZOOM_LEVELS = [1.0, 1.5, 2.0, 0.75];
 let zoomIdx = 0;
@@ -418,7 +421,9 @@ function updateHud() {
   const beatInMeasure = (currentBeats - measure * 4).toFixed(2);
 
   hudBpm.textContent = `BPM: ${Math.round(liveBpm * 10) / 10}`;
-  hudBeat.textContent = `${measure}:${beatInMeasure} [1/${divisor}]`;
+  hudBeat.textContent = `${measure}:${beatInMeasure} [1/${divisor}] · ${formatClock(
+    musicSecondsFromBeats(currentBeats)
+  )}`;
 
   const progress = countProgressAtMs(chart, currentMs);
   hudCombo.textContent = `连击: ${progress.comboHit} / ${analysis.totalCombo}`;
@@ -434,11 +439,13 @@ function renderCurrentFrame() {
     renderer.clear();
     renderer.renderJudgmentLine();
     strip.render(0);
+    ticker.render(0);
     return;
   }
   renderer.setIsPlaying(isPlaying);
   renderer.renderFrame(chart, currentBeats, 4);
   strip.render(currentBeats);
+  ticker.render(currentBeats);
   updateHud();
 }
 
@@ -901,6 +908,8 @@ async function loadChartAndAudio(
   audioEvents = [];
   musicBuffer = null;
   strip.setAudioEnvelope(null, 100, null);
+  strip.setTimeMapper(null);
+  ticker.setRuns([]);
   useNativeAudio = false;
   currentBeats = 0;
 
@@ -929,6 +938,8 @@ async function loadChartAndAudio(
     audioEvents = prepareAudioEvents(parsed.notes);
     analysis = analyzeChart(parsed, tl, simaiText, diffToUse);
     strip.setChart(parsed, tl);
+    strip.setTimeMapper(musicSecondsFromBeats);
+    ticker.setRuns(analysis.rhythmRuns);
 
     // Position right before the first note so notes are immediately visible on circle & strip
     const firstNote = parsed.notes

@@ -127,6 +127,82 @@
         height: 100%;
         touch-action: none;
       }
+      .ticker-wrap {
+        flex: 0 0 40px;
+        height: 40px;
+        border-radius: 12px;
+        overflow: hidden;
+        border: 1px solid rgba(15, 23, 42, 0.10);
+        background: #111622;
+      }
+      #rhythm-ticker {
+        display: flex;
+        align-items: stretch;
+        gap: 6px;
+        height: 100%;
+        padding: 4px 6px;
+      }
+      .ticker-item {
+        flex: 1 1 0;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 1px;
+        padding: 2px 7px;
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid transparent;
+        color: #94a3b8;
+        overflow: hidden;
+      }
+      .ticker-item.current {
+        background: rgba(255, 77, 147, 0.20);
+        border-color: rgba(255, 77, 147, 0.75);
+        color: #ffffff;
+      }
+      .ticker-label {
+        font-size: 12px;
+        font-weight: 800;
+        line-height: 1.15;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .ticker-label .count {
+        color: #f9a8d4;
+        font-size: 10px;
+        margin-left: 2px;
+      }
+      .ticker-item.current .ticker-label .count {
+        color: #fbcfe8;
+      }
+      .ticker-detail {
+        font-size: 8.5px;
+        font-weight: 600;
+        color: #64748b;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .ticker-item.current .ticker-detail {
+        color: #f9a8d4;
+      }
+      .ticker-progress {
+        height: 2px;
+        margin-top: 2px;
+        border-radius: 1px;
+        background: rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+      }
+      .ticker-progress > i {
+        display: block;
+        width: 100%;
+        height: 100%;
+        background: #f472b6;
+        transform: scaleX(0);
+        transform-origin: left center;
+      }
       .zoom-btn {
         position: absolute;
         top: 5px;
@@ -157,7 +233,7 @@
         display: none;
       }
     </style>
-    <script type="module" crossorigin src="/assets/chart-player/assets/index-BKswp7aI.js"></script>
+    <script type="module" crossorigin src="/assets/chart-player/assets/index-B7YciUs8.js"></script>
   </head>
   <body>
     <div id="app">
@@ -188,6 +264,9 @@
       <div class="strip-wrap">
         <canvas id="rhythm-canvas"></canvas>
         <button class="zoom-btn" id="zoom-btn" type="button">1.0x</button>
+      </div>
+      <div class="ticker-wrap">
+        <div id="rhythm-ticker"></div>
       </div>
     </div>
   </body>
