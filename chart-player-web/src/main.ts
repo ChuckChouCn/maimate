@@ -383,7 +383,9 @@ const strip = new TaikoRhythmStrip(rhythmCanvas, {
     }
   },
 });
-const ticker = new RhythmTicker(tickerEl);
+const ticker = new RhythmTicker(tickerEl, {
+  onSeek: (beat) => seekToBeat(beat),
+});
 
 const ZOOM_LEVELS = [1.0, 1.5, 2.0, 0.75];
 let zoomIdx = 0;
@@ -405,6 +407,7 @@ function resizeCanvases() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   renderer.resizeToSize(size, dpr);
   strip.resize();
+  ticker.resize();
   renderCurrentFrame();
 }
 

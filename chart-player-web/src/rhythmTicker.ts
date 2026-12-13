@@ -1,52 +1,199 @@
 import type { RhythmRun } from "./analysis";
 
-const WINDOW_SIZE = 4;
+/** 当前节奏型左边距（与 index.html 中的播放头和左内边距保持一致）。 */
+const ANCHOR_X = 12;
+/** 手动滚动后，多久恢复自动跟随。 */
+const MANUAL_RESUME_MS = 3500;
 
 /**
- * 滚动长条的“文字版”：当前节奏型 + 后面 3 个，随播放位置整排轮动。
- * 只读取预先算好的 RhythmRun，不在每帧做谱面分析。
+ * 横向滚动的节奏型长条。
+ * - 播放时当前项固定在播放头处，并随该段进度向左滚走；
+ * - 可以手动横向拖动查看后面的节奏型；
+ * - 点击任意一项跳到该节奏型的起点。
  */
 export class RhythmTicker {
   private el: HTMLElement;
   private runs: RhythmRun[] = [];
+  private items: HTMLDivElement[] = [];
+  private fills: HTMLElement[] = [];
+  /** 每个 item 的 offsetLeft，setRuns 后缓存，避免每帧读布局。 */
+  private offsets: number[] = [];
   private lastIndex = -2;
-  private progressFill: HTMLElement | null = null;
+  private onSeek?: (beat: number) => void;
 
-  constructor(el: HTMLElement) {
+  private manualScrollUntil = 0;
+  private pointerDownX = 0;
+  private pointerDownScrollLeft = 0;
+  private pointerMoved = false;
+
+  constructor(el: HTMLElement, callbacks?: { onSeek?: (beat: number) => void }) {
     this.el = el;
+    this.onSeek = callbacks?.onSeek;
+    this.bindPointer();
+  }
+
+  private bindPointer() {
+    this.el.addEventListener("pointerdown", (e) => {
+      this.pointerDownX = e.clientX;
+      this.pointerDownScrollLeft = this.el.scrollLeft;
+      this.pointerMoved = false;
+      // 手指按下时先停住自动跟随，避免点击/拖动时画面还在动
+      this.manualScrollUntil = performance.now() + MANUAL_RESUME_MS;
+    });
+
+    this.el.addEventListener("pointermove", (e) => {
+      if (Math.abs(e.clientX - this.pointerDownX) > 6) {
+        this.pointerMoved = true;
+        this.manualScrollUntil = performance.now() + MANUAL_RESUME_MS;
+      }
+    });
+
+    const endDrag = () => {
+      if (this.pointerMoved) {
+        this.manualScrollUntil = performance.now() + MANUAL_RESUME_MS;
+      }
+    };
+    this.el.addEventListener("pointerup", endDrag);
+    this.el.addEventListener("pointercancel", endDrag);
+
+    // 点空白处也恢复自动跟随
+    this.el.addEventListener("click", () => {
+      if (!this.pointerMoved) this.manualScrollUntil = 0;
+    });
+
+    this.el.addEventListener(
+      "wheel",
+      (e) => {
+        if (Math.abs(e.deltaX) >= Math.abs(e.deltaY)) {
+          this.manualScrollUntil = performance.now() + MANUAL_RESUME_MS;
+        }
+      },
+      { passive: true }
+    );
   }
 
   setRuns(runs: RhythmRun[]) {
     this.runs = runs;
+    this.items = [];
+    this.fills = [];
+    this.offsets = [];
     this.lastIndex = -2;
-    this.progressFill = null;
-    this.render(0, true);
+    this.manualScrollUntil = 0;
+    this.el.innerHTML = "";
+
+    for (const run of runs) {
+      const item = document.createElement("div");
+      item.className = "ticker-item";
+      if (run.kind !== "rhythm") item.classList.add(run.kind);
+
+      const label = document.createElement("div");
+      label.className = "ticker-label";
+      label.textContent = run.label;
+      if (run.kind === "rhythm") {
+        const count = document.createElement("span");
+        count.className = "count";
+        count.textContent = `×${run.count}`;
+        label.appendChild(count);
+      }
+
+      const detail = document.createElement("div");
+      detail.className = "ticker-detail";
+      detail.textContent = run.detail;
+
+      const progress = document.createElement("div");
+      progress.className = "ticker-progress";
+      const fill = document.createElement("i");
+      progress.appendChild(fill);
+
+      item.appendChild(label);
+      item.appendChild(detail);
+      item.appendChild(progress);
+
+      item.addEventListener("click", () => {
+        if (this.pointerMoved) return;
+        if (Math.abs(this.el.scrollLeft - this.pointerDownScrollLeft) > 4) return;
+        this.manualScrollUntil = 0;
+        this.onSeek?.(run.startBeat);
+      });
+
+      this.el.appendChild(item);
+      this.items.push(item);
+      this.fills.push(fill);
+    }
+
+    // 读取一次布局并缓存，之后滚动不再每帧触发布局计算。
+    this.offsets = this.items.map((item) => item.offsetLeft);
+  }
+
+  /** 视口或字体尺寸变化后重新读取布局。 */
+  resize() {
+    if (this.items.length === 0) return;
+    this.offsets = this.items.map((item) => item.offsetLeft);
   }
 
   render(currentBeats: number, force = false) {
     if (this.runs.length === 0) {
       if (force || this.el.childElementCount > 0) {
         this.el.innerHTML = "";
-        this.progressFill = null;
+        this.items = [];
+        this.fills = [];
+        this.lastIndex = -1;
       }
-      this.lastIndex = -1;
       return;
     }
 
     const index = this.findIndex(currentBeats);
+    const run = index >= 0 ? this.runs[index] : null;
+    const span = run ? run.endBeat - run.startBeat : 0;
+    const progress =
+      run && span > 0.0001
+        ? Math.max(0, Math.min(1, (currentBeats - run.startBeat) / span))
+        : 0;
+
     if (force || index !== this.lastIndex) {
+      this.updateCurrent(index);
       this.lastIndex = index;
-      this.renderWindow(index);
     }
 
-    const run = index >= 0 ? this.runs[index] : null;
-    if (this.progressFill) {
-      const span = run ? run.endBeat - run.startBeat : 0;
-      const progress =
-        run && span > 0.0001
-          ? Math.max(0, Math.min(1, (currentBeats - run.startBeat) / span))
-          : 0;
-      this.progressFill.style.transform = `scaleX(${progress})`;
+    if (index >= 0 && this.fills[index]) {
+      this.fills[index].style.transform = `scaleX(${progress})`;
+    }
+
+    if (performance.now() >= this.manualScrollUntil) {
+      this.follow(index, progress);
+    }
+  }
+
+  /** 当前项随播放进度从播放头向左滚走，下一项逐渐滑入播放头。 */
+  private follow(index: number, progress: number) {
+    if (index < 0) {
+      if (this.el.scrollLeft !== 0) this.el.scrollLeft = 0;
+      return;
+    }
+    const item = this.items[index];
+    if (!item) return;
+    const itemLeft = this.offsets[index] ?? item.offsetLeft;
+    const nextLeft = this.offsets[index + 1] ?? itemLeft;
+    const target = Math.max(0, itemLeft + (nextLeft - itemLeft) * progress - ANCHOR_X);
+    if (Math.abs(this.el.scrollLeft - target) > 0.5) {
+      this.el.scrollLeft = target;
+    }
+  }
+
+  private updateCurrent(index: number) {
+    const prev = this.lastIndex;
+    const lo = Math.max(0, Math.min(prev, index));
+    const hi = Math.min(this.items.length - 1, Math.max(prev, index));
+    for (let i = lo; i <= hi; i++) {
+      const item = this.items[i];
+      const isCurrent = i === index;
+      const isPassed = i < index;
+      item.classList.toggle("current", isCurrent);
+      item.classList.toggle("passed", isPassed);
+      if (this.fills[i]) {
+        if (isPassed) this.fills[i].style.transform = "scaleX(1)";
+        else if (!isCurrent) this.fills[i].style.transform = "scaleX(0)";
+      }
     }
   }
 
@@ -65,53 +212,5 @@ export class RhythmTicker {
       }
     }
     return found;
-  }
-
-  private renderWindow(index: number) {
-    const start = Math.max(0, index);
-    const items = this.runs.slice(start, start + WINDOW_SIZE);
-    this.el.innerHTML = "";
-    this.progressFill = null;
-
-    for (let i = 0; i < WINDOW_SIZE; i++) {
-      const run = items[i];
-      const item = document.createElement("div");
-      item.className = "ticker-item";
-      if (!run) {
-        item.style.visibility = "hidden";
-        this.el.appendChild(item);
-        continue;
-      }
-      if (i === 0 && index >= 0) item.classList.add("current");
-      if (run.kind !== "rhythm") item.classList.add(run.kind);
-
-      const label = document.createElement("div");
-      label.className = "ticker-label";
-      label.textContent = run.label;
-      if (run.kind === "rhythm") {
-        const count = document.createElement("span");
-        count.className = "count";
-        count.textContent = `×${run.count}`;
-        label.appendChild(count);
-      }
-
-      const detail = document.createElement("div");
-      detail.className = "ticker-detail";
-      detail.textContent = run.detail;
-
-      item.appendChild(label);
-      item.appendChild(detail);
-
-      if (i === 0 && index >= 0) {
-        const progress = document.createElement("div");
-        progress.className = "ticker-progress";
-        const fill = document.createElement("i");
-        progress.appendChild(fill);
-        item.appendChild(progress);
-        this.progressFill = fill;
-      }
-
-      this.el.appendChild(item);
-    }
   }
 }
