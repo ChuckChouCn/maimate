@@ -12,7 +12,6 @@ import {
 } from "@lxns-network/maimai-chart-engine";
 import { analyzeChart, countProgressAtMs, type ChartAnalysis } from "./analysis";
 import { TaikoRhythmStrip, formatClock } from "./rhythmStrip";
-import { RhythmTicker } from "./rhythmTicker";
 import { WsolaPlayer } from "./wsolaPlayer";
 
 type ListeningFocusMode = "normal" | "vocal" | "drum";
@@ -49,6 +48,7 @@ declare global {
       pause: () => void;
       togglePlay: () => void;
       seekBeat: (beat: number) => void;
+      seekProgress: (progress: number) => void;
       stepMeasure: (delta: number) => void;
       stepNote: (delta: number) => void;
       setPlaybackSpeed: (speed: number) => void;
@@ -65,7 +65,6 @@ declare global {
 const stageEl = document.getElementById("stage") as HTMLDivElement;
 const chartCanvas = document.getElementById("chart-canvas") as HTMLCanvasElement;
 const rhythmCanvas = document.getElementById("rhythm-canvas") as HTMLCanvasElement;
-const tickerEl = document.getElementById("rhythm-ticker") as HTMLDivElement;
 const loadingMask = document.getElementById("loading-mask") as HTMLDivElement;
 const loadingText = document.getElementById("loading-text") as HTMLDivElement;
 const hudBpm = document.getElementById("hud-bpm") as HTMLDivElement;
@@ -120,7 +119,6 @@ let loopEndBeat: number | null = null;
 // Sync state
 let ctxZeroTime: number | null = null;
 let rafLastTs = 0;
-let lastStateEmitTs = 0;
 let lastHudUpdateTs = 0;
 let lastAudioScheduleTs = 0;
 let wasPlayingBeforeScrub = false;
@@ -395,9 +393,6 @@ const strip = new TaikoRhythmStrip(rhythmCanvas, {
     }
   },
 });
-const ticker = new RhythmTicker(tickerEl, {
-  onSeek: (beat) => seekToBeat(beat),
-});
 
 const ZOOM_LEVELS = [1.0, 1.5, 2.0, 0.75];
 let zoomIdx = 0;
@@ -419,7 +414,6 @@ function resizeCanvases() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   renderer.resizeToSize(size, dpr);
   strip.resize();
-  ticker.resize();
   renderCurrentFrame(true);
 }
 
@@ -427,10 +421,25 @@ const ro = new ResizeObserver(() => resizeCanvases());
 ro.observe(stageWrapEl);
 window.addEventListener("resize", () => resizeCanvases());
 
+const hudCache = {
+  bpm: "",
+  beat: "",
+  combo: "",
+  break: "",
+  breakUnprot: "",
+};
+const hudBreakUnprotSpan = hudBreakUnprot.querySelector("span");
+
+function setHudText(key: keyof typeof hudCache, el: Element | null, text: string) {
+  if (!el || hudCache[key] === text) return;
+  hudCache[key] = text;
+  el.textContent = text;
+}
+
 function updateHud(force = false) {
   if (!chart || !timeline || !analysis) return;
   const now = performance.now();
-  if (!force && now - lastHudUpdateTs < 32) return;
+  if (!force && now - lastHudUpdateTs < 100) return;
   lastHudUpdateTs = now;
   const currentMs = timeline.msFromBeat(currentBeats);
   const liveBpm = timeline.bpmAtBeat(currentBeats);
@@ -438,18 +447,23 @@ function updateHud(force = false) {
   const measure = Math.floor(currentBeats / 4);
   const beatInMeasure = (currentBeats - measure * 4).toFixed(2);
 
-  hudBpm.textContent = `BPM: ${Math.round(liveBpm * 10) / 10}`;
-  hudBeat.textContent = `${measure}:${beatInMeasure} [1/${divisor}] · ${formatClock(
-    musicSecondsFromBeats(currentBeats)
-  )}`;
+  setHudText("bpm", hudBpm, `BPM: ${Math.round(liveBpm * 10) / 10}`);
+  setHudText(
+    "beat",
+    hudBeat,
+    `${measure}:${beatInMeasure} [1/${divisor}] · ${formatClock(
+      musicSecondsFromBeats(currentBeats)
+    )}`
+  );
 
   const progress = countProgressAtMs(chart, currentMs);
-  hudCombo.textContent = `连击: ${progress.comboHit} / ${analysis.totalCombo}`;
-  hudBreak.textContent = `BREAK: ${progress.breakHit} / ${analysis.counts.breakTotal}`;
-  const span = hudBreakUnprot.querySelector("span");
-  if (span) {
-    span.textContent = `BREAK: ${progress.unprotectedBreakHit} / ${analysis.counts.breakUnprotected}`;
-  }
+  setHudText("combo", hudCombo, `连击: ${progress.comboHit} / ${analysis.totalCombo}`);
+  setHudText("break", hudBreak, `BREAK: ${progress.breakHit} / ${analysis.counts.breakTotal}`);
+  setHudText(
+    "breakUnprot",
+    hudBreakUnprotSpan,
+    `BREAK: ${progress.unprotectedBreakHit} / ${analysis.counts.breakUnprotected}`
+  );
 }
 
 function renderCurrentFrame(forceHud = false) {
@@ -457,32 +471,56 @@ function renderCurrentFrame(forceHud = false) {
     renderer.clear();
     renderer.renderJudgmentLine();
     strip.render(0);
-    ticker.render(0);
     return;
   }
   renderer.setIsPlaying(isPlaying);
   renderer.renderFrame(chart, currentBeats, 4);
   strip.render(currentBeats);
-  ticker.render(currentBeats);
   updateHud(forceHud);
 }
 
+let lastEmitPlaying = false;
+let lastEmitMeasure = -1;
+let lastEmitProgressTs = 0;
+const PLAYBACK_PROGRESS_EMIT_MS = 100;
+
 function emitPlaybackState(force = false) {
+  const measure = Math.floor(currentBeats / 4);
   const now = performance.now();
-  if (!force && now - lastStateEmitTs < 80) return;
-  lastStateEmitTs = now;
+  const progressDue = isPlaying && now - lastEmitProgressTs >= PLAYBACK_PROGRESS_EMIT_MS;
+  // 状态/小节变化立即回传；播放过程中只按 10Hz 更新时间轴进度，避免逐帧驱动 Compose 重组。
+  if (
+    !force &&
+    isPlaying === lastEmitPlaying &&
+    measure === lastEmitMeasure &&
+    !progressDue
+  ) {
+    return;
+  }
+  lastEmitPlaying = isPlaying;
+  lastEmitMeasure = measure;
+  lastEmitProgressTs = now;
   const currentMs = timeline ? timeline.msFromBeat(currentBeats) : 0;
+  const totalDurationMs = chart && timeline ? timeline.msFromBeat(chart.measures * 4) : 0;
   const payload = {
     isPlaying,
     currentBeats,
     currentMs,
-    measure: Math.floor(currentBeats / 4),
+    measure,
     totalBeats: chart ? chart.measures * 4 : 0,
-    totalDurationMs: analysis?.totalDurationMs ?? 0,
+    totalDurationMs,
     playbackSpeed,
     hiSpeed,
   };
   window.AndroidBridge?.onPlaybackState?.(JSON.stringify(payload));
+}
+
+let rafPending = false;
+
+function scheduleTick() {
+  if (rafPending || !isPlaying) return;
+  rafPending = true;
+  requestAnimationFrame(tick);
 }
 
 function startPlayback() {
@@ -497,6 +535,7 @@ function startPlayback() {
   isPlaying = true;
   rafLastTs = performance.now();
   startAudioPlaybackFrom(currentBeats);
+  scheduleTick();
   emitPlaybackState(true);
 }
 
@@ -522,8 +561,9 @@ function seekToBeat(beat: number) {
 }
 
 function tick(ts: number) {
-  requestAnimationFrame(tick);
+  rafPending = false;
   if (!isPlaying || !chart || !timeline) return;
+  scheduleTick();
 
   if (useNativeAudio) {
     const dtMs = Math.min(250, Math.max(0, ts - rafLastTs));
@@ -587,9 +627,13 @@ function tick(ts: number) {
   emitPlaybackState(false);
 }
 
-requestAnimationFrame(tick);
+// rAF 只在播放时运行，暂停时不再每帧唤醒 WebView。
 
-async function decodeAudioWithTimeout(ctx: AudioContext, arr: ArrayBuffer, timeoutMs = 20000): Promise<AudioBuffer> {
+async function decodeAudioWithTimeout(
+  ctx: AudioContext,
+  arr: ArrayBuffer,
+  timeoutMs = 20000
+): Promise<AudioBuffer> {
   return await new Promise<AudioBuffer>((resolve, reject) => {
     let settled = false;
     const timer = window.setTimeout(() => {
@@ -936,7 +980,9 @@ async function loadChartAndAudio(
   musicBuffer = null;
   strip.setAudioEnvelope(null, 100, null);
   strip.setTimeMapper(null);
-  ticker.setRuns([]);
+  strip.setRhythmRuns([]);
+  strip.setRhythmSingles([]);
+  strip.setRhythmGaps([]);
   useNativeAudio = false;
   currentBeats = 0;
 
@@ -966,7 +1012,9 @@ async function loadChartAndAudio(
     analysis = analyzeChart(parsed, tl, simaiText, diffToUse);
     strip.setChart(parsed, tl);
     strip.setTimeMapper(musicSecondsFromBeats);
-    ticker.setRuns(analysis.rhythmRuns);
+    strip.setRhythmRuns(analysis.rhythmRuns);
+    strip.setRhythmSingles(analysis.rhythmSingles);
+    strip.setRhythmGaps(analysis.rhythmGaps);
 
     // Position right before the first note so notes are immediately visible on circle & strip
     const firstNote = parsed.notes
@@ -1032,6 +1080,12 @@ window.ChartPlayer = {
     else startPlayback();
   },
   seekBeat: (beat) => seekToBeat(beat),
+  seekProgress: (progress) => {
+    if (!chart || !timeline) return;
+    const maxMs = timeline.msFromBeat(chart.measures * 4);
+    const clamped = Math.max(0, Math.min(1, progress));
+    seekToBeat(timeline.beatFromMs(maxMs * clamped));
+  },
   stepMeasure: (delta) => {
     if (!chart) return;
     const currM = Math.floor(currentBeats / 4);

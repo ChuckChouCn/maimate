@@ -54,6 +54,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,6 +110,11 @@ private val LightMuted = Color(0xFF64748B)
 private val LightText = Color(0xFF0F172A)
 private val LightSkyText = Color(0xFF0284C7)
 
+private data class TimelineProgress(
+    val currentMs: Double = 0.0,
+    val totalDurationMs: Double = 0.0,
+)
+
 private enum class PreviewTab(val label: String) {
     ANALYSIS("节奏分析"),
     LISTEN("精听"),
@@ -137,6 +144,8 @@ class ChartPreviewActivity : ComponentActivity() {
     private var pageReady by mutableStateOf(false)
     private var analysis by mutableStateOf<ChartAnalysisData?>(null)
     private var playback by mutableStateOf(PlaybackStateData())
+    /** 时间轴进度单独成 State，只让时间轴本身按 10Hz 重组，不带着整个面板刷新。 */
+    private val timelineProgress = mutableStateOf(TimelineProgress())
     private var audioStatus by mutableStateOf("loading")
     private var audioErrorMsg by mutableStateOf<String?>(null)
     private var errorMsg by mutableStateOf<String?>(null)
@@ -239,8 +248,8 @@ class ChartPreviewActivity : ComponentActivity() {
             dm.widthPixels - (32 * density).roundToInt(),
             (dm.heightPixels * 0.36f).roundToInt(),
         )
-        // Rhythm strip + text rhythm ticker need room below the circular chart.
-        val stripReservePx = (152 * density).roundToInt()
+        // Unified rhythm strip (chart track + rhythm lane) needs room below the circular chart.
+        val stripReservePx = (160 * density).roundToInt()
         val playerHeightPx = maxStageSide + stripReservePx
 
         val webContainer = FrameLayout(this).apply {
@@ -280,7 +289,23 @@ class ChartPreviewActivity : ComponentActivity() {
                     @JavascriptInterface
                     fun onPlaybackState(json: String) {
                         parsePlaybackStateJson(json)?.let { parsed ->
-                            runOnUiThread { playback = parsed }
+                            runOnUiThread {
+                                val prev = playback
+                                val structuralChanged =
+                                    prev.isPlaying != parsed.isPlaying ||
+                                        prev.measure != parsed.measure ||
+                                        prev.totalBeats != parsed.totalBeats ||
+                                        prev.totalDurationMs != parsed.totalDurationMs ||
+                                        prev.playbackSpeed != parsed.playbackSpeed ||
+                                        prev.hiSpeed != parsed.hiSpeed
+                                if (structuralChanged) {
+                                    playback = parsed
+                                }
+                                timelineProgress.value = TimelineProgress(
+                                    currentMs = parsed.currentMs,
+                                    totalDurationMs = parsed.totalDurationMs,
+                                )
+                            }
                         }
                     }
 
@@ -466,6 +491,7 @@ class ChartPreviewActivity : ComponentActivity() {
                     PreviewBottomSection(
                         analysis = analysis,
                         playback = playback,
+                        timelineProgress = timelineProgress,
                         errorMsg = errorMsg,
                         audioErrorMsg = if (audioStatus == "error") audioErrorMsg else null,
                         activeTab = activeTab,
@@ -532,6 +558,11 @@ class ChartPreviewActivity : ComponentActivity() {
                         onStepMeasure = { d -> evalJs("window.ChartPlayer?.stepMeasure($d)") },
                         onStepNote = { d -> evalJs("window.ChartPlayer?.stepNote($d)") },
                         onTogglePlay = { evalJs("window.ChartPlayer?.togglePlay()") },
+                        onPauseForScrub = { evalJs("window.ChartPlayer?.pause()") },
+                        onSeekProgress = { progress ->
+                            evalJs("window.ChartPlayer?.seekProgress($progress)")
+                        },
+                        onResumeAfterScrub = { evalJs("window.ChartPlayer?.play()") },
                     )
                 }
             }
@@ -656,6 +687,7 @@ class ChartPreviewActivity : ComponentActivity() {
     private fun loadChartInPlayer(type: ChartType, levelIdx: Int) {
         analysis = null
         errorMsg = null
+        timelineProgress.value = TimelineProgress()
         synchronized(nativeLock) {
             releaseNativePlayerLocked()
         }
@@ -891,6 +923,7 @@ private fun PreviewHeaderSection(
 private fun PreviewBottomSection(
     analysis: ChartAnalysisData?,
     playback: PlaybackStateData,
+    timelineProgress: State<TimelineProgress>,
     errorMsg: String?,
     audioErrorMsg: String?,
     activeTab: PreviewTab,
@@ -922,12 +955,22 @@ private fun PreviewBottomSection(
     onStepMeasure: (Int) -> Unit,
     onStepNote: (Int) -> Unit,
     onTogglePlay: () -> Unit,
+    onPauseForScrub: () -> Unit,
+    onSeekProgress: (Double) -> Unit,
+    onResumeAfterScrub: () -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(LightBg),
     ) {
+        PlaybackTimeline(
+            progressState = timelineProgress,
+            isPlaying = playback.isPlaying,
+            onPauseForScrub = onPauseForScrub,
+            onSeekProgress = onSeekProgress,
+            onResumeAfterScrub = onResumeAfterScrub,
+        )
         TransportBar(
             playback = playback,
             speed = speed,
@@ -1102,6 +1145,83 @@ private fun PreviewBottomSection(
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+}
+
+private fun formatPlaybackMs(ms: Double): String {
+    val totalSeconds = (max(0.0, ms) / 1000.0).roundToInt()
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return String.format(Locale.US, "%d:%02d", minutes, seconds)
+}
+
+@Composable
+private fun PlaybackTimeline(
+    progressState: State<TimelineProgress>,
+    isPlaying: Boolean,
+    onPauseForScrub: () -> Unit,
+    onSeekProgress: (Double) -> Unit,
+    onResumeAfterScrub: () -> Unit,
+) {
+    val progress = progressState.value
+    val totalMs = progress.totalDurationMs
+    val liveFraction = if (totalMs > 0.0) {
+        (progress.currentMs / totalMs).coerceIn(0.0, 1.0).toFloat()
+    } else {
+        0f
+    }
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var resumeAfterScrub by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            formatPlaybackMs(if (scrubbing) scrubFraction * totalMs else progress.currentMs),
+            color = LightMuted,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.width(40.dp),
+        )
+        Slider(
+            value = if (scrubbing) scrubFraction else liveFraction,
+            onValueChange = { newFraction ->
+                if (!scrubbing) {
+                    scrubbing = true
+                    scrubFraction = newFraction
+                    resumeAfterScrub = isPlaying
+                    if (isPlaying) onPauseForScrub()
+                } else {
+                    scrubFraction = newFraction
+                }
+                onSeekProgress(newFraction.toDouble())
+            },
+            onValueChangeFinished = {
+                val shouldResume = resumeAfterScrub
+                scrubbing = false
+                resumeAfterScrub = false
+                if (shouldResume) onResumeAfterScrub()
+            },
+            valueRange = 0f..1f,
+            modifier = Modifier.weight(1f),
+            colors = SliderDefaults.colors(
+                thumbColor = Pink,
+                activeTrackColor = Pink,
+                inactiveTrackColor = LightSurface,
+            ),
+        )
+        Text(
+            formatPlaybackMs(totalMs),
+            color = LightMuted,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(40.dp),
+        )
     }
 }
 

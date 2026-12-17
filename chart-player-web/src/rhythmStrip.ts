@@ -4,7 +4,13 @@ import {
   TimingTimeline,
   isSlideNote,
 } from "@lxns-network/maimai-chart-engine";
-import { isComboNote, noteBreakStats } from "./analysis";
+import {
+  isComboNote,
+  noteBreakStats,
+  type RhythmGap,
+  type RhythmRun,
+  type RhythmSingle,
+} from "./analysis";
 
 export interface StripGroup {
   timing: number;
@@ -30,14 +36,28 @@ export function formatClock(seconds: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
+
 export class TaikoRhythmStrip {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private groups: StripGroup[] = [];
-  /** 只保留有可见滑条带的组，避免每帧扫描整张谱面。 */
+  /** 只保留有可见滑条带的组，用于每帧只遍历可见滑条。 */
   private slideGroups: StripGroup[] = [];
+  /** 最长滑条带的拍跨度，用于快速排除视口左边的滑条。 */
+  private slideMaxSpanBeats = 0;
   private chart: Chart | null = null;
   private timeline: TimingTimeline | null = null;
+  /** 下方节奏轨的节奏型，与上方谱面共用同一条时间轴和缩放。 */
+  private rhythmRuns: RhythmRun[] = [];
+  /** 每个节奏标签所在行（0/1），按缩放后的宽度预先排好，避免滚动时跳行。 */
+  private rhythmRows: number[] = [];
+  /** 未进入节奏型的单个击打点（孤立 Tap/单点）。 */
+  private rhythmSingles: RhythmSingle[] = [];
+  private rhythmSingleRows: number[] = [];
+  /** 未归入节奏型的单个击打间隔，用于显示两串之间的 8分/空拍 等。 */
+  private rhythmGaps: RhythmGap[] = [];
+  /** 间隔标签所在行（0/1），-1 表示当前缩放宽度放不下文字。 */
+  private rhythmGapRows: number[] = [];
   private zoom = 1.0;
   private loopStartBeat: number | null = null;
   private loopEndBeat: number | null = null;
@@ -48,7 +68,9 @@ export class TaikoRhythmStrip {
 
   private isDragging = false;
   private dragStartX = 0;
+  private dragStartY = 0;
   private dragStartBeat = 0;
+  private dragMoved = false;
   private currentBeatSnapshot = 0;
   private onScrubStart?: () => void;
   private onScrubMove?: (beat: number) => void;
@@ -57,6 +79,7 @@ export class TaikoRhythmStrip {
   private readonly leftWidth = 74;
   private readonly hitOffset = 38;
   private readonly basePxPerBeat = 56;
+  private readonly rhythmLaneHeight = 52;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -79,6 +102,7 @@ export class TaikoRhythmStrip {
 
   setZoom(zoom: number) {
     this.zoom = Math.max(0.6, Math.min(2.5, zoom));
+    this.layoutRhythmRows();
   }
 
   getZoom(): number {
@@ -88,6 +112,119 @@ export class TaikoRhythmStrip {
   setLoopRange(startBeat: number | null, endBeat: number | null) {
     this.loopStartBeat = startBeat;
     this.loopEndBeat = endBeat;
+  }
+
+  setRhythmRuns(runs: RhythmRun[]) {
+    this.rhythmRuns = runs;
+    this.layoutRhythmRows();
+  }
+
+  setRhythmSingles(singles: RhythmSingle[]) {
+    this.rhythmSingles = singles;
+    this.layoutRhythmRows();
+  }
+
+  setRhythmGaps(gaps: RhythmGap[]) {
+    this.rhythmGaps = gaps;
+    this.layoutRhythmRows();
+  }
+
+  /** 预排下轨标签行（节奏型 + 单点 + 间隔）：被挡住时自动换到另一行。 */
+  private layoutRhythmRows() {
+    const runs = this.rhythmRuns;
+    const singles = this.rhythmSingles;
+    const gaps = this.rhythmGaps;
+    const runRows = new Array<number>(runs.length).fill(0);
+    const singleRows = new Array<number>(singles.length).fill(0);
+    const gapRows = new Array<number>(gaps.length).fill(-1);
+    const pxPerBeat = this.basePxPerBeat * this.zoom;
+    const ctx = this.ctx;
+    ctx.save();
+    const rowRight = [-Infinity, -Infinity];
+    const rowBoxes: Array<Array<{ left: number; right: number }>> = [[], []];
+    let ri = 0;
+    let si = 0;
+    while (ri < runs.length || si < singles.length) {
+      const takeRun =
+        si >= singles.length ||
+        (ri < runs.length && runs[ri].startBeat <= singles[si].beat);
+      let left: number;
+      let right: number;
+      let row = 0;
+      if (takeRun) {
+        const run = runs[ri];
+        ctx.font = "800 10px system-ui, sans-serif";
+        const textWidth = ctx.measureText(`${run.label}×${run.count}`).width;
+        const span = Math.max(0, run.endBeat - run.startBeat) * pxPerBeat;
+        const boxW = Math.max(span, textWidth + 10);
+        const center = ((run.startBeat + run.endBeat) / 2) * pxPerBeat;
+        left = center - boxW / 2;
+        right = center + boxW / 2;
+        row = this.pickLaneRow(left, rowRight);
+        runRows[ri] = row;
+        ri++;
+      } else {
+        const single = singles[si];
+        ctx.font = "700 10px system-ui, sans-serif";
+        const textWidth = ctx.measureText("单点").width;
+        const boxW = textWidth + 10;
+        const center = single.beat * pxPerBeat;
+        left = center - boxW / 2;
+        right = center + boxW / 2;
+        row = this.pickLaneRow(left, rowRight);
+        singleRows[si] = row;
+        si++;
+      }
+      if (right > rowRight[row]) rowRight[row] = right;
+      rowBoxes[row].push({ left, right });
+    }
+
+    // 间隔文字也参与两行排布：默认放第一行，被节奏型/单点或别的间隔挡住时去第二行。
+    ctx.font = "700 9px system-ui, sans-serif";
+    for (let gi = 0; gi < gaps.length; gi++) {
+      const gap = gaps[gi];
+      const textWidth = ctx.measureText(gap.label).width;
+      const spanPx = Math.max(0, gap.endBeat - gap.startBeat) * pxPerBeat;
+      if (spanPx < textWidth + 8) {
+        gapRows[gi] = -1;
+        continue;
+      }
+      const boxW = textWidth + 8;
+      const center = ((gap.startBeat + gap.endBeat) / 2) * pxPerBeat;
+      const left = center - boxW / 2;
+      const right = center + boxW / 2;
+      const overlap0 = this.rowOverlap(rowBoxes[0], left, right);
+      const overlap1 = this.rowOverlap(rowBoxes[1], left, right);
+      let row: number;
+      if (overlap0 <= 0) row = 0;
+      else if (overlap1 <= 0) row = 1;
+      else row = overlap0 <= overlap1 ? 0 : 1;
+      gapRows[gi] = row;
+      rowBoxes[row].push({ left, right });
+    }
+    ctx.restore();
+    this.rhythmRows = runRows;
+    this.rhythmSingleRows = singleRows;
+    this.rhythmGapRows = gapRows;
+  }
+
+  private rowOverlap(
+    boxes: Array<{ left: number; right: number }>,
+    left: number,
+    right: number
+  ): number {
+    let amount = 0;
+    for (const box of boxes) {
+      if (box.right <= left + 1 || box.left >= right - 1) continue;
+      amount += Math.min(box.right, right) - Math.max(box.left, left);
+    }
+    return amount;
+  }
+
+  private pickLaneRow(left: number, rowRight: number[]): number {
+    if (left >= rowRight[0] - 1) return 0;
+    if (left >= rowRight[1] - 1) return 1;
+    return rowRight[0] <= rowRight[1] ? 0 : 1;
   }
 
   setAudioEnvelope(
@@ -126,8 +263,15 @@ export class TaikoRhythmStrip {
   setChart(chart: Chart | null, timeline: TimingTimeline | null) {
     this.chart = chart;
     this.timeline = timeline;
+    this.rhythmRuns = [];
+    this.rhythmRows = [];
+    this.rhythmSingles = [];
+    this.rhythmSingleRows = [];
+    this.rhythmGaps = [];
+    this.rhythmGapRows = [];
     this.groups = [];
     this.slideGroups = [];
+    this.slideMaxSpanBeats = 0;
     if (!chart || !timeline) return;
 
     const comboNotes = chart.notes
@@ -217,9 +361,17 @@ export class TaikoRhythmStrip {
     }
 
     this.groups = rawGroups;
-    this.slideGroups = rawGroups.filter(
+    const slides = rawGroups.filter(
       (g) => g.hasSlide && g.slideEndBeat > g.slideStartBeat + 0.02
     );
+    slides.sort((a, b) => a.slideStartBeat - b.slideStartBeat);
+    let maxSpan = 0;
+    for (const g of slides) {
+      const span = g.slideEndBeat - g.slideStartBeat;
+      if (span > maxSpan) maxSpan = span;
+    }
+    this.slideGroups = slides;
+    this.slideMaxSpanBeats = maxSpan;
     this.resize();
   }
 
@@ -251,12 +403,13 @@ export class TaikoRhythmStrip {
 
     const pxPerBeat = this.basePxPerBeat * this.zoom;
     const hitX = this.leftWidth + this.hitOffset;
-    const centerY = height * 0.52;
+    const upperHeight = Math.max(60, height - this.rhythmLaneHeight);
+    const centerY = upperHeight * 0.52;
 
-    // Clip track region (right of left panel)
+    // Clip upper chart region (right of left panel, above the rhythm lane)
     ctx.save();
     ctx.beginPath();
-    ctx.rect(this.leftWidth, 0, width - this.leftWidth, height);
+    ctx.rect(this.leftWidth, 0, width - this.leftWidth, upperHeight);
     ctx.clip();
 
     const minVisibleBeat = currentBeats - (hitX - this.leftWidth + 40) / pxPerBeat;
@@ -313,7 +466,7 @@ export class TaikoRhythmStrip {
     // Beat & measure gridlines, plus a measure + time ruler
     const firstBeat = Math.max(0, Math.floor(minVisibleBeat));
     const lastBeat = Math.ceil(maxVisibleBeat);
-    const rulerBottom = height - 14;
+    const rulerBottom = upperHeight - 14;
     ctx.textAlign = "center";
     for (let b = firstBeat; b <= lastBeat; b++) {
       const x = hitX + (b - currentBeats) * pxPerBeat;
@@ -332,14 +485,19 @@ export class TaikoRhythmStrip {
         if (this.timeSecFromBeatFn) {
           ctx.fillStyle = "rgba(148, 163, 184, 0.95)";
           ctx.font = "700 8px system-ui, sans-serif";
-          ctx.fillText(formatClock(this.timeSecFromBeatFn(b)), x, height - 3);
+          ctx.fillText(formatClock(this.timeSecFromBeatFn(b)), x, upperHeight - 3);
         }
       }
     }
 
     // Slide lane: light-blue band from slide start to slide end
-    for (const g of this.slideGroups) {
-      if (g.slideEndBeat < minVisibleBeat || g.slideStartBeat > maxVisibleBeat) continue;
+    const slideLo = this.lowerBoundSlideBeat(
+      minVisibleBeat - this.slideMaxSpanBeats
+    );
+    for (let si = slideLo; si < this.slideGroups.length; si++) {
+      const g = this.slideGroups[si];
+      if (g.slideStartBeat > maxVisibleBeat) break;
+      if (g.slideEndBeat < minVisibleBeat) continue;
       const x1 = hitX + (g.slideStartBeat - currentBeats) * pxPerBeat;
       const x2 = hitX + (g.slideEndBeat - currentBeats) * pxPerBeat;
       const barH = 12;
@@ -374,7 +532,7 @@ export class TaikoRhythmStrip {
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(hitX, 6);
-    ctx.lineTo(hitX, height - 6);
+    ctx.lineTo(hitX, upperHeight - 6);
     ctx.stroke();
 
     // Draw notes right-to-left (so earlier notes sit on top near hitX).
@@ -389,6 +547,9 @@ export class TaikoRhythmStrip {
 
     ctx.restore();
 
+    // Lower rhythm lane: same time axis / playhead / zoom as the chart above.
+    this.drawRhythmLane(ctx, width, height, currentBeats, pxPerBeat, hitX, upperHeight);
+
     // Left panel: BPM & 16th Equivalent
     ctx.fillStyle = "#0B0E17";
     ctx.fillRect(0, 0, this.leftWidth, height);
@@ -399,8 +560,21 @@ export class TaikoRhythmStrip {
     ctx.beginPath();
     ctx.moveTo(this.leftWidth - 5, 4);
     ctx.lineTo(this.leftWidth + 3, centerY);
-    ctx.lineTo(this.leftWidth - 5, height - 4);
+    ctx.lineTo(this.leftWidth - 5, upperHeight - 4);
     ctx.stroke();
+
+    // Rhythm lane separator + label in the left panel
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, upperHeight + 0.5);
+    ctx.lineTo(this.leftWidth, upperHeight + 0.5);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(148, 163, 184, 0.9)";
+    ctx.font = "700 9px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText("节奏", (this.leftWidth - 4) / 2, upperHeight + (height - upperHeight) / 2 + 3);
 
     const liveBpm = this.timeline ? this.timeline.bpmAtBeat(currentBeats) : this.chart?.bpm ?? 120;
     const activeGroup = this.findNearestGroup(currentBeats);
@@ -426,6 +600,315 @@ export class TaikoRhythmStrip {
     ctx.fillText(equiv16.toFixed(1), lx, 62);
 
     ctx.restore();
+  }
+
+  /** 画下方节奏轨：标签的时间位置与上方击打点严格对应。 */
+  private drawRhythmLane(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    currentBeats: number,
+    pxPerBeat: number,
+    hitX: number,
+    laneTop: number
+  ) {
+    if (width <= this.leftWidth) return;
+    const laneH = height - laneTop;
+    if (laneH <= 0) return;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(this.leftWidth, laneTop, width - this.leftWidth, laneH);
+    ctx.clip();
+
+    ctx.fillStyle = "#0D111C";
+    ctx.fillRect(this.leftWidth, laneTop, width - this.leftWidth, laneH);
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(this.leftWidth, laneTop + 0.5);
+    ctx.lineTo(width, laneTop + 0.5);
+    ctx.stroke();
+
+    // 与上方同一个播放头位置
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.20)";
+    ctx.beginPath();
+    ctx.moveTo(hitX, laneTop);
+    ctx.lineTo(hitX, height);
+    ctx.stroke();
+
+    if (this.rhythmRuns.length === 0 && this.rhythmSingles.length === 0) {
+      ctx.restore();
+      return;
+    }
+
+    const visibleMin = currentBeats - (hitX - this.leftWidth + 90) / pxPerBeat;
+    const visibleMax = currentBeats + (width - hitX + 90) / pxPerBeat;
+    const activeIndex = this.findActiveRunIndex(currentBeats);
+    const lo = this.lowerBoundRunEndBeat(visibleMin);
+    const boxH = 22;
+    const rowGap = 4;
+    const rowsTop = laneTop + (laneH - (boxH * 2 + rowGap)) / 2;
+    const laneMidY = laneTop + laneH / 2;
+
+    // 未归入节奏型的单个击打间隔：落在下轨真实空隙里，画淡虚线并标出 8分 / 空X拍。
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    if (this.rhythmGaps.length > 0) {
+      const gapLo = this.lowerBoundGapEndBeat(visibleMin);
+      for (let i = gapLo; i < this.rhythmGaps.length; i++) {
+        const gap = this.rhythmGaps[i];
+        if (gap.startBeat > visibleMax) break;
+        if (gap.endBeat < visibleMin) continue;
+        const gx1 = hitX + (gap.startBeat - currentBeats) * pxPerBeat;
+        const gx2 = hitX + (gap.endBeat - currentBeats) * pxPerBeat;
+        if (gx2 < this.leftWidth || gx1 > width) continue;
+
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.30)";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(Math.max(gx1 + 2, this.leftWidth), laneMidY);
+        ctx.lineTo(Math.min(gx2 - 2, width), laneMidY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const gapRow = this.rhythmGapRows[i] ?? -1;
+        if (gapRow < 0) continue;
+        ctx.font = "700 9px system-ui, sans-serif";
+        const gapTextW = ctx.measureText(gap.label).width;
+        const visibleGapLeft = Math.max(gx1, this.leftWidth + 4);
+        const visibleGapRight = Math.min(gx2, width - 4);
+        if (visibleGapRight - visibleGapLeft >= gapTextW + 8) {
+          const gapCenter = Math.min(
+            Math.max((gx1 + gx2) / 2, visibleGapLeft + gapTextW / 2 + 2),
+            visibleGapRight - gapTextW / 2 - 2
+          );
+          const gapY = rowsTop + gapRow * (boxH + rowGap) + boxH / 2;
+          ctx.fillStyle = "#0D111C";
+          ctx.fillRect(gapCenter - gapTextW / 2 - 3, gapY - 6, gapTextW + 6, 12);
+          ctx.fillStyle = gap.isRest
+            ? "rgba(148, 163, 184, 0.78)"
+            : "rgba(148, 163, 184, 0.68)";
+          ctx.fillText(gap.label, gapCenter, gapY + 0.5);
+        }
+      }
+    }
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let i = lo; i < this.rhythmRuns.length; i++) {
+      const run = this.rhythmRuns[i];
+      if (run.startBeat > visibleMax) break;
+      if (run.endBeat < visibleMin) continue;
+
+      const x1 = hitX + (run.startBeat - currentBeats) * pxPerBeat;
+      const x2 = hitX + (run.endBeat - currentBeats) * pxPerBeat;
+      const text = `${run.label}×${run.count}`;
+      ctx.font = "800 10px system-ui, sans-serif";
+      const textWidth = ctx.measureText(text).width;
+      const actualWidth = Math.max(0, x2 - x1);
+      const boxW = Math.max(actualWidth, textWidth + 10);
+      const centerX = (x1 + x2) / 2;
+      const left = centerX - boxW / 2;
+      const right = left + boxW;
+      if (right < this.leftWidth || left > width) continue;
+      // 标签只露出很窄一截时先不画，避免出现没有文字的空白框。
+      const visibleLeft = Math.max(left, this.leftWidth + 3);
+      const visibleRight = Math.min(right, width - 3);
+      if (visibleRight - visibleLeft < textWidth + 6) continue;
+      const row = this.rhythmRows[i] ?? 0;
+      const top = rowsTop + row * (boxH + rowGap);
+      const isCurrent = i === activeIndex;
+      const isPassed =
+        activeIndex >= 0 ? i < activeIndex : run.endBeat < currentBeats - 0.02;
+
+      ctx.fillStyle = isCurrent
+        ? "rgba(255, 77, 147, 0.16)"
+        : isPassed
+          ? "rgba(255, 255, 255, 0.035)"
+          : "rgba(255, 255, 255, 0.06)";
+      this.roundRect(ctx, left, top, boxW, boxH, 7);
+      ctx.fill();
+
+      if (isCurrent) {
+        const span = run.endBeat - run.startBeat;
+        const progress =
+          span > 1e-4
+            ? Math.max(0, Math.min(1, (currentBeats - run.startBeat) / span))
+            : 0;
+        if (progress > 0) {
+          ctx.save();
+          this.roundRect(ctx, left, top, boxW, boxH, 7);
+          ctx.clip();
+          const grad = ctx.createLinearGradient(left, 0, left + boxW, 0);
+          grad.addColorStop(0, "rgba(244, 114, 182, 0.42)");
+          grad.addColorStop(1, "rgba(244, 114, 182, 0.68)");
+          ctx.fillStyle = grad;
+          ctx.fillRect(left, top, boxW * progress, boxH);
+          ctx.restore();
+        }
+      }
+
+      ctx.strokeStyle = isCurrent
+        ? "rgba(255, 77, 147, 0.9)"
+        : isPassed
+          ? "rgba(148, 163, 184, 0.16)"
+          : "rgba(148, 163, 184, 0.30)";
+      ctx.lineWidth = isCurrent ? 1.4 : 1;
+      this.roundRect(ctx, left, top, boxW, boxH, 7);
+      ctx.stroke();
+
+      ctx.fillStyle = isCurrent
+        ? "#ffffff"
+        : isPassed
+          ? "rgba(148, 163, 184, 0.45)"
+          : "#cbd5e1";
+      ctx.font = "800 10px system-ui, sans-serif";
+      // 长节奏型跨出视口时，把标签固定在可见部分内，保证期间始终能看到“几分×几”。
+      const labelX = Math.max(
+        visibleLeft + textWidth / 2 + 3,
+        Math.min(centerX, visibleRight - textWidth / 2 - 3)
+      );
+      ctx.fillText(text, labelX, top + boxH / 2 + 0.5);
+    }
+
+    // 没有进入节奏型的孤立单点也标出来，不能被间隔虚线覆盖掉。
+    const singleLo = this.lowerBoundSingleBeat(visibleMin);
+    for (let i = singleLo; i < this.rhythmSingles.length; i++) {
+      const single = this.rhythmSingles[i];
+      if (single.beat > visibleMax) break;
+      const x = hitX + (single.beat - currentBeats) * pxPerBeat;
+      const text = "单点";
+      ctx.font = "700 10px system-ui, sans-serif";
+      const textWidth = ctx.measureText(text).width;
+      const boxW = textWidth + 10;
+      const left = x - boxW / 2;
+      const right = left + boxW;
+      if (right < this.leftWidth || left > width) continue;
+      const visibleLeft = Math.max(left, this.leftWidth + 3);
+      const visibleRight = Math.min(right, width - 3);
+      if (visibleRight - visibleLeft < textWidth + 6) continue;
+      const row = this.rhythmSingleRows[i] ?? 0;
+      const top = rowsTop + row * (boxH + rowGap);
+      const isPassed = single.beat < currentBeats - 0.02;
+      const isHot = !isPassed && currentBeats >= single.beat - 0.08;
+      // 单点命中位置画实心竖线，把相邻两段虚线明确断开。
+      ctx.strokeStyle = isHot
+        ? "rgba(255, 255, 255, 0.9)"
+        : isPassed
+          ? "rgba(148, 163, 184, 0.28)"
+          : "rgba(203, 213, 225, 0.72)";
+      ctx.lineWidth = isHot ? 2 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x, laneTop + 6);
+      ctx.lineTo(x, laneTop + laneH - 6);
+      ctx.stroke();
+      // 实心底色盖住后方虚线，避免虚线从单点标签下面穿过去。
+      ctx.fillStyle = isHot ? "#2A3142" : "#141B2C";
+      this.roundRect(ctx, left, top, boxW, boxH, 7);
+      ctx.fill();
+      ctx.strokeStyle = isHot
+        ? "rgba(255, 255, 255, 0.75)"
+        : isPassed
+          ? "rgba(148, 163, 184, 0.16)"
+          : "rgba(148, 163, 184, 0.38)";
+      ctx.lineWidth = isHot ? 1.4 : 1;
+      this.roundRect(ctx, left, top, boxW, boxH, 7);
+      ctx.stroke();
+      ctx.fillStyle = isPassed
+        ? "rgba(148, 163, 184, 0.42)"
+        : isHot
+          ? "#ffffff"
+          : "#cbd5e1";
+      ctx.font = "700 10px system-ui, sans-serif";
+      const labelX = Math.max(
+        visibleLeft + textWidth / 2 + 3,
+        Math.min(x, visibleRight - textWidth / 2 - 3)
+      );
+      ctx.fillText(text, labelX, top + boxH / 2 + 0.5);
+    }
+
+    ctx.restore();
+  }
+
+  private lowerBoundSingleBeat(beats: number): number {
+    let lo = 0;
+    let hi = this.rhythmSingles.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.rhythmSingles[mid].beat < beats) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  private findSingleAtBeat(beats: number): RhythmSingle | null {
+    const singles = this.rhythmSingles;
+    if (singles.length === 0) return null;
+    const idx = this.lowerBoundSingleBeat(beats - 0.12);
+    for (let i = idx; i < singles.length; i++) {
+      const s = singles[i];
+      if (s.beat > beats + 0.12) break;
+      if (Math.abs(s.beat - beats) <= 0.12) return s;
+    }
+    return null;
+  }
+
+  private findActiveRunIndex(beats: number): number {
+    const runs = this.rhythmRuns;
+    if (runs.length === 0) return -1;
+    let lo = 0;
+    let hi = runs.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (runs[mid].startBeat <= beats + 1e-6) lo = mid + 1;
+      else hi = mid;
+    }
+    const idx = lo - 1;
+    if (idx < 0) return -1;
+    return beats <= runs[idx].endBeat + 0.02 ? idx : -1;
+  }
+
+  private findRunAtBeat(beats: number): RhythmRun | null {
+    const runs = this.rhythmRuns;
+    if (runs.length === 0) return null;
+    let lo = 0;
+    let hi = runs.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (runs[mid].endBeat < beats - 0.12) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < runs.length; i++) {
+      const run = runs[i];
+      if (run.startBeat > beats + 0.12) break;
+      if (beats >= run.startBeat - 0.12 && beats <= run.endBeat + 0.12) return run;
+    }
+    return null;
+  }
+
+  private lowerBoundGapEndBeat(beats: number): number {
+    let lo = 0;
+    let hi = this.rhythmGaps.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.rhythmGaps[mid].endBeat < beats) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  private lowerBoundRunEndBeat(beats: number): number {
+    let lo = 0;
+    let hi = this.rhythmRuns.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.rhythmRuns[mid].endBeat < beats) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
   }
 
   private drawGroupGlyph(
@@ -505,6 +988,17 @@ export class TaikoRhythmStrip {
     return lo;
   }
 
+  private lowerBoundSlideBeat(beats: number): number {
+    let lo = 0;
+    let hi = this.slideGroups.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.slideGroups[mid].slideStartBeat < beats) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
   private findNearestGroup(beats: number): StripGroup | null {
     if (this.groups.length === 0) return null;
     let lo = 0;
@@ -549,13 +1043,17 @@ export class TaikoRhythmStrip {
       this.canvas.setPointerCapture(e.pointerId);
       this.isDragging = true;
       this.dragStartX = e.clientX;
+      this.dragStartY = e.clientY;
       this.dragStartBeat = this.currentBeatSnapshot;
+      this.dragMoved = false;
       this.onScrubStart?.();
     });
 
     this.canvas.addEventListener("pointermove", (e) => {
       if (!this.isDragging || e.pointerId !== activePointerId) return;
       const dx = e.clientX - this.dragStartX;
+      const dy = e.clientY - this.dragStartY;
+      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) this.dragMoved = true;
       // Dragging left moves chart forward in time; dragging right rewinds
       const nextBeat = Math.max(0, Math.min(maxBeat(), this.dragStartBeat - dx / pxPerBeat()));
       this.onScrubMove?.(nextBeat);
@@ -564,7 +1062,26 @@ export class TaikoRhythmStrip {
     const endDrag = (e: PointerEvent) => {
       if (!this.isDragging || e.pointerId !== activePointerId) return;
       const dx = e.clientX - this.dragStartX;
-      const finalBeat = Math.max(0, Math.min(maxBeat(), this.dragStartBeat - dx / pxPerBeat()));
+      let finalBeat = Math.max(0, Math.min(maxBeat(), this.dragStartBeat - dx / pxPerBeat()));
+      // 轻点下方节奏标签：跳到该节奏型起点
+      if (e.type === "pointerup" && !this.dragMoved) {
+        const rect = this.canvas.getBoundingClientRect();
+        const localX = e.clientX - rect.left;
+        const localY = e.clientY - rect.top;
+        const laneTop = rect.height - this.rhythmLaneHeight;
+        if (localY >= laneTop && localX >= this.leftWidth) {
+          const clickBeat =
+            this.dragStartBeat +
+            (localX - (this.leftWidth + this.hitOffset)) / pxPerBeat();
+          const run = this.findRunAtBeat(clickBeat);
+          if (run) {
+            finalBeat = run.startBeat;
+          } else {
+            const single = this.findSingleAtBeat(clickBeat);
+            if (single) finalBeat = single.beat;
+          }
+        }
+      }
       this.isDragging = false;
       activePointerId = null;
       if (this.canvas.hasPointerCapture(e.pointerId)) {
