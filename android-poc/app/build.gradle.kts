@@ -29,7 +29,7 @@ android {
         applicationId = "com.maimate.app"
         minSdk = 29
         targetSdk = 34
-        val baseVersionCode = 64
+        val baseVersionCode = 72
         val baseVersionName = "0.5.0"
         versionCode = System.getenv("MAIMATE_VERSION_CODE")?.toIntOrNull() ?: baseVersionCode
         versionName = System.getenv("MAIMATE_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: baseVersionName
