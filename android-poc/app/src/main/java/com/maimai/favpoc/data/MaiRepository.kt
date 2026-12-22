@@ -1913,7 +1913,7 @@ class MaiRepository(context: Context) {
     companion object {
         const val SLOT_LIMIT = 30
         const val PLAYLIST_LIMIT = 30
-        const val SEED_VERSION = "2026-12-22-1309-circle1"
+        const val SEED_VERSION = "2026-12-22-1309-circle2-b15two"
         const val MACHINE_PLAYLIST_NAME = "机台收藏"
         private const val MACHINE_PLAYLIST_COLOR = "#0D9488"
         private const val PREFS = "maimate_prefs"

@@ -54,6 +54,7 @@ import com.maimai.favpoc.data.MaiRepository
 import com.maimai.favpoc.data.PlaylistRow
 import com.maimai.favpoc.data.ScoreRow
 import com.maimai.favpoc.data.Song
+import com.maimai.favpoc.data.displayRating
 import com.maimai.favpoc.data.chartTypeLabel
 import com.maimai.favpoc.data.difficultyName
 import com.maimai.favpoc.data.scoreKey
@@ -303,7 +304,7 @@ fun SongDetailSheet(
                             )
                             Spacer(Modifier.width(3.dp))
                             Text(
-                                "${currentScore.dxRating} rating",
+                                "${currentScore.displayRating()} rating",
                                 color = Teal,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,

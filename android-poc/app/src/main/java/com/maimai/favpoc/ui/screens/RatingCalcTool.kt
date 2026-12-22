@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.maimai.favpoc.data.ProberRow
 import com.maimai.favpoc.data.ScoreRow
 import com.maimai.favpoc.data.Song
+import com.maimai.favpoc.data.apRatingBonus
 import com.maimai.favpoc.data.calcChartRating
 import com.maimai.favpoc.data.computeEffectiveFloors
 import com.maimai.favpoc.data.getCoefficient
@@ -116,11 +117,14 @@ fun RatingCalcTool(
 ) {
     var dsInput by rememberSaveable { mutableStateOf("13.8") }
     var achInput by rememberSaveable { mutableStateOf("100.5000") }
+    var fcInput by rememberSaveable { mutableStateOf("") }
 
     val ds = (dsInput.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 15.5)
     val ach = (achInput.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 101.0)
+    val fcValue = fcInput.ifBlank { null }
     val coef = remember(ach) { getCoefficient(ach) }
-    val rating = remember(ds, ach) { calcChartRating(ds, ach) }
+    val baseRating = remember(ds, ach) { calcChartRating(ds, ach) }
+    val rating = remember(ds, ach, fcValue) { calcChartRating(ds, ach, fcValue) }
 
     val songMap = remember(songs) { songs.associateBy { it.id } }
     val floors = remember(scores, songMap, prober) {
@@ -216,6 +220,16 @@ fun RatingCalcTool(
                     }
                 }
 
+                if (apRatingBonus(fcValue) > 0) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "含 AP/AP+ 单曲 Rating +1",
+                        color = Orange,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
                 if (floors.b35Floor > 0 || floors.b15Floor > 0) {
                     Spacer(Modifier.height(12.dp))
                     Box(
@@ -225,8 +239,17 @@ fun RatingCalcTool(
                             .background(Line.copy(alpha = 0.08f)),
                     )
                     Spacer(Modifier.height(10.dp))
-                    val b35Gain = (rating - floors.b35Floor).coerceAtLeast(0)
-                    val b15Gain = (rating - floors.b15Floor).coerceAtLeast(0)
+                    val bonus = apRatingBonus(fcValue)
+                    val b35Gain = if (baseRating > floors.b35Floor) {
+                        (baseRating + bonus - floors.b35Floor).coerceAtLeast(0)
+                    } else {
+                        0
+                    }
+                    val b15Gain = if (baseRating > floors.b15Floor) {
+                        (baseRating + bonus - floors.b15Floor).coerceAtLeast(0)
+                    } else {
+                        0
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -325,6 +348,32 @@ fun RatingCalcTool(
                         )
                     }
                 }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "FC 标志（AP/AP+ 单曲 Rating +1）",
+                    color = SubText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(
+                        "" to "无",
+                        "fc" to "FC",
+                        "fcp" to "FC+",
+                        "ap" to "AP",
+                        "app" to "AP+",
+                    ).forEach { (value, label) ->
+                        MaiChip(
+                            text = label,
+                            active = fcInput == value,
+                            onClick = { fcInput = value },
+                        )
+                    }
+                }
             }
 
             // Bracket reference table -------------------------------------
@@ -352,7 +401,7 @@ fun RatingCalcTool(
                 CALC_BRACKETS.forEachIndexed { idx, row ->
                     val rowRating = calcChartRating(ds, row.achievements)
                     val rowCoef = getCoefficient(row.achievements).coef
-                    val isCurrent = rowRating == rating && coef.rank == row.rankCode
+                    val isCurrent = rowRating == baseRating && coef.rank == row.rankCode
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

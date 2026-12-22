@@ -254,16 +254,15 @@ object RatingRecommender {
             val bestPerSongType = ArrayList<RecommendedChart>()
             for (song in songs) {
                 for (chartType in ChartType.entries) {
-                    val isNew = isChartNew(song, chartType)
-                    if (poolFilter == RecommendPool.B35 && isNew) continue
-                    if (poolFilter == RecommendPool.B15 && !isNew) continue
-
                     val charts = song.chartsOf(chartType)
                     if (charts.isEmpty()) continue
-                    val poolFloor = if (isNew) b15Floor else b35Floor
 
                     var bestForChartType: RecommendedChart? = null
                     charts.forEachIndexed { levelIndex, chart ->
+                        val isNew = isChartNew(song, chartType, levelIndex)
+                        if (poolFilter == RecommendPool.B35 && isNew) return@forEachIndexed
+                        if (poolFilter == RecommendPool.B15 && !isNew) return@forEachIndexed
+                        val poolFloor = if (isNew) b15Floor else b35Floor
                         if (chart.ds <= 0.0) return@forEachIndexed
                         if (minDs != null && chart.ds < minDs - 0.001) return@forEachIndexed
                         if (maxDs != null && chart.ds > maxDs + 0.001) return@forEachIndexed
@@ -697,7 +696,7 @@ object ImaginaryB50Engine {
             val rating = calcChartRating(ds, entry.achievements)
             val maxDx = (chart?.notes?.sum() ?: 0) * 3
             val estDxScore = if (maxDx > 0) (maxDx * (entry.achievements.coerceAtMost(100.5) / 101.0)).toInt() else 0
-            val isNew = isChartNew(song, entry.chartType)
+            val isNew = isChartNew(song, entry.chartType, entry.levelIndex)
             val row = ScoreRow(
                 key = k,
                 songId = entry.songId,
@@ -717,8 +716,8 @@ object ImaginaryB50Engine {
 
         val b35Top = b35Rows.sortedWith(scoreOrder).take(B35_LIMIT)
         val b15Top = b15Rows.sortedWith(scoreOrder).take(B15_LIMIT)
-        val b35Sum = b35Top.sumOf { it.dxRating }
-        val b15Sum = b15Top.sumOf { it.dxRating }
+        val b35Sum = b35Top.sumOf { it.displayRating() }
+        val b15Sum = b15Top.sumOf { it.displayRating() }
         val summary = B50Summary(
             b35 = b35Top,
             b15 = b15Top,

@@ -60,8 +60,10 @@ import com.maimai.favpoc.data.SkillAnalyzer
 import com.maimai.favpoc.data.SlotRow
 import com.maimai.favpoc.data.SnapshotRow
 import com.maimai.favpoc.data.Song
+import com.maimai.favpoc.data.computeB50
 import com.maimai.favpoc.data.computeEffectiveFloors
 import com.maimai.favpoc.data.computePushMetrics
+import com.maimai.favpoc.data.ratingWithApBonus
 import com.maimai.favpoc.data.difficultyColor
 import com.maimai.favpoc.data.difficultyTextColor
 import com.maimai.favpoc.data.formatRating
@@ -116,6 +118,9 @@ fun HomeScreen(
     val scoreMap = remember(scores) { scores.associateBy { it.key } }
     val floors = remember(scores, songMap, prober) {
         computeEffectiveFloors(scores, songMap, prober)
+    }
+    val b50Summary = remember(scores, songMap, prober) {
+        computeB50(scores, songMap, prober)
     }
 
     val skillTeaser = remember(songs, scores, prober, chartTags) {
@@ -259,13 +264,13 @@ fun HomeScreen(
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            formatRating(prober.b35Sum),
+                            formatRating(b50Summary.b35Sum),
                             color = InkText,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Black,
                         )
                         Text(
-                            "地板 ${prober.b35Floor}",
+                            "地板 ${b50Summary.b35Floor}",
                             color = Muted,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
@@ -293,13 +298,13 @@ fun HomeScreen(
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            formatRating(prober.b15Sum),
+                            formatRating(b50Summary.b15Sum),
                             color = InkText,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Black,
                         )
                         Text(
-                            "地板 ${prober.b15Floor}",
+                            "地板 ${b50Summary.b15Floor}",
                             color = Muted,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
@@ -819,10 +824,10 @@ private fun GainItem(row: GainRow, prober: ProberRow?, onClick: () -> Unit) {
             )
         }
         Column(horizontalAlignment = Alignment.End) {
-            val poolLabel = if (isChartNew(row.song, row.slot.chartType)) "B15" else "B35"
+            val poolLabel = if (isChartNew(row.song, row.slot.chartType, row.slot.levelIndex)) "B15" else "B35"
             val vsLabel = when {
                 prober == null -> "绑定后计算"
-                row.metrics.currentRating > row.metrics.b50Floor -> "vs 当前 ${row.metrics.currentRating}"
+                row.metrics.currentRating > row.metrics.b50Floor -> "vs 当前 ${ratingWithApBonus(row.metrics.currentRating, row.metrics.fc)}"
                 row.metrics.b50Floor > 0 -> "vs ${poolLabel}地板 ${row.metrics.b50Floor}"
                 else -> "补${poolLabel}空位"
             }

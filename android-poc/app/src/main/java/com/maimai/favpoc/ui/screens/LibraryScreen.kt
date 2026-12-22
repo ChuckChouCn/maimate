@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.maimai.favpoc.data.ChartOption
+import com.maimai.favpoc.data.hasNewChart
 import com.maimai.favpoc.data.ChartType
 import com.maimai.favpoc.data.ProberRow
 import com.maimai.favpoc.data.ScoreRow
@@ -623,7 +624,7 @@ private fun LibraryRow(
             "${if (type == ChartType.DX) "DX" else "标准"} ${shortVersionLabel(version)}"
         }
     }
-    val hasNewChart = shownTypes.any { song.chartsOf(it).isNotEmpty() && song.isNewFor(it) }
+    val hasNewChartInType = shownTypes.any { song.chartsOf(it).isNotEmpty() && hasNewChart(song, it) }
     val summaryTypeFilter = shownTypes.singleOrNull()
     Row(
         modifier = Modifier
@@ -648,7 +649,7 @@ private fun LibraryRow(
                 buildString {
                     append(song.artist.ifBlank { "未知歌手" })
                     if (versionLabel.isNotBlank()) append(" · $versionLabel")
-                    if (hasNewChart) append(" · 新曲")
+                    if (hasNewChartInType) append(" · 新曲")
                 },
                 color = Muted,
                 fontSize = 10.5.sp,

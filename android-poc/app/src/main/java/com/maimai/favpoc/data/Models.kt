@@ -37,10 +37,11 @@ data class Song(
     fun chartVersion(type: ChartType): String =
         chartsOf(type).firstOrNull()?.version?.takeIf { it.isNotBlank() } ?: version
 
-    /** 标准/DX 谱面分别判断是否新曲。 */
+    /** 标准/DX 谱面分别判断是否新曲（任一谱面计入 B15 即视为新曲）。 */
     fun isNewFor(type: ChartType): Boolean {
-        val chart = chartsOf(type).firstOrNull() ?: return false
-        return chart.isNew ?: isNew
+        val charts = chartsOf(type)
+        if (charts.isEmpty()) return false
+        return charts.any { it.isNew ?: isNew }
     }
 
     fun chartVersions(): List<String> = ChartType.entries

@@ -184,7 +184,7 @@ class ToolboxEngineTest {
         assertEquals(35, computed.summary.b35.size)
         assertEquals(15, computed.summary.b15.size)
 
-        val expectedB35 = 34 * calcChartRating(13.5, 100.0) + calcChartRating(13.5, 100.5)
+        val expectedB35 = 34 * calcChartRating(13.5, 100.0) + calcChartRating(13.5, 100.5) + 1 // fc=ap 单曲 Rating +1
         val expectedB15 = 14 * calcChartRating(13.8, 100.0) + calcChartRating(13.8, 100.5)
         assertEquals(expectedB35, computed.summary.b35Sum)
         assertEquals(expectedB15, computed.summary.b15Sum)

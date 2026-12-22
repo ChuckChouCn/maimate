@@ -169,9 +169,8 @@ object FriendClient {
                 val achievements = raw.optDouble("achievements", 0.0)
                 val chart = songById[baseId]?.chart(chartType, levelIndex)
                 val rawRating = raw.optInt("dx_rating", raw.optInt("rating", 0))
-                val dxRating = if (rawRating > 0) rawRating else chart?.let {
-                    calcChartRating(it.ds, achievements)
-                } ?: 0
+                val dxRating = chart?.let { calcChartRating(it.ds, achievements) }
+                    ?.takeIf { it > 0 } ?: rawRating.coerceAtLeast(0)
                 list.add(
                     ScoreRow(
                         key = scoreKey(baseId, chartType, levelIndex),
@@ -195,9 +194,19 @@ object FriendClient {
 
         val b35 = parseList(data.optJSONArray("standard"), isB35 = true, isB15 = false)
         val b15 = parseList(data.optJSONArray("dx"), isB35 = false, isB15 = true)
+        val b35Total = if (b35.isNotEmpty()) {
+            b35.sumOf { it.displayRating() }
+        } else {
+            data.optInt("standard_total", 0)
+        }
+        val b15Total = if (b15.isNotEmpty()) {
+            b15.sumOf { it.displayRating() }
+        } else {
+            data.optInt("dx_total", 0)
+        }
         return FriendBestsResult(
-            standardTotal = data.optInt("standard_total", b35.sumOf { it.dxRating }),
-            dxTotal = data.optInt("dx_total", b15.sumOf { it.dxRating }),
+            standardTotal = b35Total,
+            dxTotal = b15Total,
             scores = b35 + b15,
         )
     }

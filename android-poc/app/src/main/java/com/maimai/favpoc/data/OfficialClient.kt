@@ -407,11 +407,11 @@ object OfficialClient {
         }
 
         val rows = byKey.values.toList()
-        val b35 = rows.filter { !isChartNew(songById[it.songId], it.chartType) }
+        val b35 = rows.filter { !isChartNew(songById[it.songId], it.chartType, it.levelIndex) }
             .sortedByDescending { it.dxRating }
             .take(35)
             .map { it.copy(isB35 = true) }
-        val b15 = rows.filter { isChartNew(songById[it.songId], it.chartType) }
+        val b15 = rows.filter { isChartNew(songById[it.songId], it.chartType, it.levelIndex) }
             .sortedByDescending { it.dxRating }
             .take(15)
             .map { it.copy(isB15 = true) }
@@ -421,8 +421,8 @@ object OfficialClient {
         b35.forEach { promoted[it.key] = it }
         b15.forEach { promoted[it.key] = it }
 
-        val b35Sum = b35.sumOf { it.dxRating }
-        val b15Sum = b15.sumOf { it.dxRating }
+        val b35Sum = b35.sumOf { it.displayRating() }
+        val b15Sum = b15.sumOf { it.displayRating() }
         val b35Floor = if (b35.size >= 35) b35[34].dxRating else b35.lastOrNull()?.dxRating ?: 0
         val b15Floor = if (b15.size >= 15) b15[14].dxRating else b15.lastOrNull()?.dxRating ?: 0
         val rating = user.optInt("playerRating", 0).takeIf { it > 0 } ?: (b35Sum + b15Sum)

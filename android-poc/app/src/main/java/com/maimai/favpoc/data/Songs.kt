@@ -73,18 +73,28 @@ fun chartTypeLabel(type: ChartType): String = if (type == ChartType.DX) "DX" els
 fun formatFitDs(fitDs: Double): String = String.format(java.util.Locale.US, "%.2f", fitDs)
 
 /**
- * 判断指定曲目的某个谱面（标准/DX）是否属于当前版本新曲（计入 B15）。
- * 标准谱和 DX 谱可能在不同版本追加（补谱），因此以谱面自身的版本标记为准；
- * 旧数据没有谱面级标记时回退到整曲标记。
+ * 判断指定曲目的某个谱面（标准/DX）是否属于 B15 新曲池。
+ * 舞萌DX 2027 起官方规则改为「最新两个版本」计入 B15（例如 2026 + 2027），
+ * 曲库的 isNew 标记按该规则生成；标准谱和 DX 谱可能在不同版本追加（补谱），
+ * 因此优先按谱面自身的版本标记判断，旧数据没有谱面级标记时回退到整曲标记。
  */
-fun isChartNew(song: Song?, chartType: ChartType): Boolean {
+fun isChartNew(song: Song?, chartType: ChartType, levelIndex: Int? = null): Boolean {
     if (song == null) return false
-    val chart = song.chartsOf(chartType).firstOrNull() ?: return false
+    val chart = (levelIndex?.let { song.chart(chartType, it) } ?: song.chartsOf(chartType).firstOrNull())
+        ?: return false
     chart.isNew?.let { return it }
     if (!song.isNew) return false
     if (chartType == ChartType.DX) return true
     return song.chartsOf(ChartType.DX).isEmpty() || isDxEraVersion(song.version)
 }
+
+/** 指定谱面类型下是否存在计入 B15 新曲池的谱面。 */
+fun hasNewChart(song: Song, chartType: ChartType): Boolean =
+    song.chartsOf(chartType).indices.any { isChartNew(song, chartType, it) }
+
+/** 指定谱面类型下是否存在仍计入 B35 旧曲池的谱面。 */
+fun hasOldChart(song: Song, chartType: ChartType): Boolean =
+    song.chartsOf(chartType).indices.any { !isChartNew(song, chartType, it) }
 
 fun difficultyColor(index: Int): String = DIFFICULTY_COLORS.getOrElse(index) { "#6B7488" }
 

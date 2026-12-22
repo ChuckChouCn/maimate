@@ -260,7 +260,7 @@ object SkillAnalyzer {
             }
 
             val avgRating = if (b50Hits.isNotEmpty()) {
-                b50Hits.sumOf { it.first.dxRating }.toDouble() / b50Hits.size
+                b50Hits.sumOf { it.first.displayRating() }.toDouble() / b50Hits.size
             } else {
                 null
             }
@@ -298,7 +298,7 @@ object SkillAnalyzer {
                             ds = chart?.ds ?: 0.0,
                             fitDs = chart?.fitDs,
                             achievements = row.achievements,
-                            dxRating = row.dxRating,
+                            dxRating = row.displayRating(),
                             inB50 = true,
                             b50Label = label,
                             achDelta = null,
@@ -383,7 +383,7 @@ object SkillAnalyzer {
                             ds = entry.officialDs,
                             fitDs = entry.fitDs,
                             achievements = entry.score.achievements,
-                            dxRating = entry.score.dxRating,
+                            dxRating = entry.score.displayRating(),
                             inB50 = entry.inB50,
                             b50Label = entry.b50Label,
                             achDelta = residualMap[entry.key],

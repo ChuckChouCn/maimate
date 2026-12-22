@@ -46,6 +46,7 @@ import com.maimai.favpoc.data.ChartType
 import com.maimai.favpoc.data.MaiAssets
 import com.maimai.favpoc.data.ScoreRow
 import com.maimai.favpoc.data.Song
+import com.maimai.favpoc.data.displayRating
 import com.maimai.favpoc.data.chartOptions
 import com.maimai.favpoc.data.difficultyColor
 import com.maimai.favpoc.data.difficultyShortName
@@ -256,7 +257,7 @@ fun ChartSelector(
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                score.dxRating.toString(),
+                                score.displayRating().toString(),
                                 color = Pink,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Black,

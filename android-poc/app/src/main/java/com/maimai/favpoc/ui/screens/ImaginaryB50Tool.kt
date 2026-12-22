@@ -90,8 +90,11 @@ import com.maimai.favpoc.data.Song
 import com.maimai.favpoc.data.calcChartRating
 import com.maimai.favpoc.data.chartOptions
 import com.maimai.favpoc.data.computeB50
+import com.maimai.favpoc.data.displayRating
 import com.maimai.favpoc.data.formatFcLabel
 import com.maimai.favpoc.data.formatRating
+import com.maimai.favpoc.data.hasNewChart
+import com.maimai.favpoc.data.hasOldChart
 import com.maimai.favpoc.data.getCoefficient
 import com.maimai.favpoc.data.isChartNew
 import com.maimai.favpoc.data.newId
@@ -758,7 +761,7 @@ private fun ImaginaryPlanEditor(
 
     fun upsertEntry(newEntry: ImaginaryEntry, replaceLowestIfFull: Boolean = false) {
         val song = songMap[newEntry.songId]
-        val isNew = isChartNew(song, newEntry.chartType)
+        val isNew = isChartNew(song, newEntry.chartType, newEntry.levelIndex)
         val key = newEntry.key()
 
         if (entryByKey.containsKey(key)) {
@@ -1346,7 +1349,7 @@ private fun ImaginaryScoreRowCard(
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    "${row.dxRating}",
+                    "${row.displayRating()}",
                     color = InkText,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Black,
@@ -1390,11 +1393,9 @@ private fun ImaginarySongPickerSheet(
                 val matchesPool = when (poolFilter) {
                     PickerPoolFilter.ALL -> true
                     PickerPoolFilter.OLD ->
-                        (song.chartsOf(ChartType.SD).isNotEmpty() && !isChartNew(song, ChartType.SD)) ||
-                            (song.chartsOf(ChartType.DX).isNotEmpty() && !isChartNew(song, ChartType.DX))
+                        hasOldChart(song, ChartType.SD) || hasOldChart(song, ChartType.DX)
                     PickerPoolFilter.NEW ->
-                        (song.chartsOf(ChartType.DX).isNotEmpty() && isChartNew(song, ChartType.DX)) ||
-                            (song.chartsOf(ChartType.SD).isNotEmpty() && isChartNew(song, ChartType.SD))
+                        hasNewChart(song, ChartType.DX) || hasNewChart(song, ChartType.SD)
                 }
                 if (!matchesPool) return@filter false
                 if (q.isEmpty()) return@filter true
@@ -1484,8 +1485,8 @@ private fun ImaginarySongPickerSheet(
             val chosen = selection.selected
             val chosenOpt = selection.option
             val ach = (achInput.toDoubleOrNull() ?: 100.5).coerceIn(0.0, 101.0)
-            val previewRating = chosenOpt?.let { calcChartRating(it.ds, ach) } ?: 0
-            val isNew = chosen?.let { isChartNew(song, it.type) } ?: false
+            val previewRating = chosenOpt?.let { calcChartRating(it.ds, ach, selectedFc) } ?: 0
+            val isNew = chosen?.let { isChartNew(song, it.type, it.levelIndex) } ?: false
             val targetPoolRows = if (isNew) b15Summary else b35Summary
             val poolLimit = if (isNew) ImaginaryB50Engine.B15_LIMIT else ImaginaryB50Engine.B35_LIMIT
             val alreadyInPlan = chosen != null && "${song.id}:${chosen.type.name}:${chosen.levelIndex}" in existingKeySet
@@ -1543,7 +1544,7 @@ private fun ImaginarySongPickerSheet(
             if (poolFull && lowestRow != null) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "${if (isNew) "B15" else "B35"} 已满 $poolLimit 首，点击加入将替换最低分「$lowestSongTitle (${lowestRow.dxRating})」",
+                    "${if (isNew) "B15" else "B35"} 已满 $poolLimit 首，点击加入将替换最低分「$lowestSongTitle (${lowestRow.displayRating()})」",
                     color = Orange,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold,
@@ -1614,7 +1615,7 @@ private fun ImaginaryEntryEditorSheet(
     val chosen = selection.selected ?: SelectedChart(entry.chartType, entry.levelIndex)
     val chosenOpt = selection.option
     val ach = (achInput.toDoubleOrNull() ?: entry.achievements).coerceIn(0.0, 101.0)
-    val previewRating = chosenOpt?.let { calcChartRating(it.ds, ach) } ?: 0
+    val previewRating = chosenOpt?.let { calcChartRating(it.ds, ach, fc) } ?: 0
 
     MaiSheet(onDismiss = onDismiss) {
         Row(verticalAlignment = Alignment.CenterVertically) {

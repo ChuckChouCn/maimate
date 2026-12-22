@@ -63,7 +63,9 @@ import com.maimai.favpoc.data.MaiAssets
 import com.maimai.favpoc.data.ProberRow
 import com.maimai.favpoc.data.ScoreRow
 import com.maimai.favpoc.data.Song
+import com.maimai.favpoc.data.apRatingBonus
 import com.maimai.favpoc.data.computeB50
+import com.maimai.favpoc.data.displayRating
 import com.maimai.favpoc.data.difficultyColor
 import com.maimai.favpoc.data.difficultyShortName
 import com.maimai.favpoc.data.difficultyTextColor
@@ -645,13 +647,13 @@ internal fun B50ScoreCard(
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    score.dxRating.toString(),
+                    score.displayRating().toString(),
                     color = Pink,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Black,
                 )
                 Text(
-                    "Rating",
+                    if (apRatingBonus(score.fc) > 0) "Rating · AP +1" else "Rating",
                     color = Muted,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.SemiBold,

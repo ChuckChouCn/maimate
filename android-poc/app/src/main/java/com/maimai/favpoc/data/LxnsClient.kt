@@ -99,8 +99,9 @@ object LxnsClient {
             val song = songById[baseId] ?: continue
             val chart = song.chart(chartType, levelIndex) ?: continue
             val achievements = raw.optDouble("achievements", 0.0)
-            val rawRating = raw.optInt("dx_rating")
-            val dxRating = if (rawRating > 0) rawRating else calcChartRating(chart.ds, achievements)
+            // dxRating 一律保存未含 AP/AP+ 加成的基础值，避免接口口径变化时重复加成。
+            val dxRating = calcChartRating(chart.ds, achievements)
+                .takeIf { it > 0 } ?: raw.optInt("dx_rating").coerceAtLeast(0)
 
             byKey[key] = ScoreRow(
                 key = key,
@@ -118,11 +119,11 @@ object LxnsClient {
         }
 
         val rows = byKey.values.toList()
-        val b35 = rows.filter { !isChartNew(songById[it.songId], it.chartType) }
+        val b35 = rows.filter { !isChartNew(songById[it.songId], it.chartType, it.levelIndex) }
             .sortedByDescending { it.dxRating }
             .take(35)
             .map { it.copy(isB35 = true) }
-        val b15 = rows.filter { isChartNew(songById[it.songId], it.chartType) }
+        val b15 = rows.filter { isChartNew(songById[it.songId], it.chartType, it.levelIndex) }
             .sortedByDescending { it.dxRating }
             .take(15)
             .map { it.copy(isB15 = true) }
@@ -347,6 +348,10 @@ object LxnsClient {
             }
         }
         versionEntries.sortBy { it.first }
+        // 舞萌DX 2027 起 B15 新曲池包含最新两个版本（如 2026 + 2027），
+        // 因此新曲下限取倒数第二个版本号，而不是仅最新版本号。
+        val newPoolFloorVersion = versionEntries.getOrNull(versionEntries.size - 2)?.first
+            ?.takeIf { it > 0 } ?: latestVersion
 
         // 曲目的 version 是细分版本号（如 25005），versions 列表只给出基础版本
         // （25000 等），按“不超过该版本号的最新基础版本”归组，避免出现数字版本。
@@ -380,8 +385,8 @@ object LxnsClient {
                     // 标准谱和 DX 谱可能在不同版本追加，使用谱面自己的版本与新旧标记。
                     val chartVersionNumber = obj.optInt("version").takeIf { it > 0 } ?: versionNumber
                     val chartVersion = normalizeVersion(versionTitleFor(chartVersionNumber))
-                    val chartIsNew = if (latestVersion > 0) {
-                        chartVersionNumber >= latestVersion
+                    val chartIsNew = if (newPoolFloorVersion > 0) {
+                        chartVersionNumber >= newPoolFloorVersion
                     } else {
                         old?.chart(type, index)?.isNew
                     }
@@ -389,7 +394,11 @@ object LxnsClient {
                 }
             }
 
-            val isNew = if (latestVersion > 0) versionNumber >= latestVersion else old?.isNew == true
+            val isNew = if (newPoolFloorVersion > 0) {
+                versionNumber >= newPoolFloorVersion
+            } else {
+                old?.isNew == true
+            }
             val aliases = aliasMap[baseId] ?: old?.aliases ?: emptyList()
             val title = row.optString("title")
             val artist = row.optString("artist")

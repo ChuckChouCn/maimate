@@ -841,6 +841,7 @@ private fun PlaylistDetailScreen(
                             targetAchievement = item.targetAchievement,
                             score = scoreMap[scoreKey(item.songId, item.chartType, item.levelIndex)],
                             prober = prober,
+                            floors = floors,
                         )
                         val inSlots = slots.any { it.songId == item.songId }
                         val isDragging = draggingId == item.id

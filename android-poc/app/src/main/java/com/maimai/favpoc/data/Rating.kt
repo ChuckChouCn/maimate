@@ -41,11 +41,39 @@ fun getCoefficient(achievements: Double): Coefficient {
     return Coefficient(0.0, "d")
 }
 
-fun calcChartRating(ds: Double, achievements: Double): Int {
+/**
+ * 判断 FC 标记是否为 AP/AP+。
+ * 落雪/官方接口可能返回 ap / app / ap+ 等写法，统一归一化后判断。
+ */
+fun isApCombo(fc: String?): Boolean = when (fc?.trim()?.lowercase()) {
+    "ap", "app", "ap+" -> true
+    else -> false
+}
+
+/**
+ * 舞萌DX 2027 起 AP/AP+ 单曲 Rating 额外 +1（FC/FC+ 无加成）。
+ * 加成在基础 Rating 向下取整之后结算，且仅对进入 B50 的谱面生效。
+ */
+fun apRatingBonus(fc: String?): Int = if (isApCombo(fc)) 1 else 0
+
+/** 在基础 Rating 上结算 AP/AP+ 单曲加成；基础分为 0 时不加成。 */
+fun ratingWithApBonus(baseRating: Int, fc: String?): Int =
+    if (baseRating > 0) baseRating + apRatingBonus(fc) else 0
+
+/**
+ * 计算单曲 Rating（向下去整）。
+ * 传入 [fc] 时按 AP/AP+ 规则额外 +1；不传或非 AP/AP+ 时返回基础 Rating。
+ * B50 选曲、地板与准入门槛比较必须使用基础 Rating（不传 fc）。
+ */
+fun calcChartRating(ds: Double, achievements: Double, fc: String? = null): Int {
     if (ds <= 0 || achievements <= 0) return 0
     val coef = getCoefficient(achievements).coef
-    return floor(coef * ds * min(100.5, achievements) / 100.0).toInt()
+    val base = floor(coef * ds * min(100.5, achievements) / 100.0).toInt()
+    return ratingWithApBonus(base, fc)
 }
+
+/** 该成绩在单曲 Rating 展示/计入 B50 总分时应显示的数值（含 AP/AP+ 加成）。 */
+fun ScoreRow.displayRating(): Int = ratingWithApBonus(dxRating, fc)
 
 fun scoreKey(songId: Int, chartType: ChartType, levelIndex: Int): String =
     "$songId:${chartType.name}:$levelIndex"
@@ -76,11 +104,11 @@ fun computeEffectiveFloors(
         )
     }
     val b35 = scores
-        .filter { !isChartNew(songsById[it.songId], it.chartType) && it.dxRating > 0 }
+        .filter { !isChartNew(songsById[it.songId], it.chartType, it.levelIndex) && it.dxRating > 0 }
         .sortedByDescending { it.dxRating }
         .take(35)
     val b15 = scores
-        .filter { isChartNew(songsById[it.songId], it.chartType) && it.dxRating > 0 }
+        .filter { isChartNew(songsById[it.songId], it.chartType, it.levelIndex) && it.dxRating > 0 }
         .sortedByDescending { it.dxRating }
         .take(15)
 
@@ -103,7 +131,7 @@ fun computePushMetrics(
 ): PushMetrics {
     val chart = song?.chart(chartType, levelIndex)
     val ds = chart?.ds ?: 0.0
-    val isNew = isChartNew(song, chartType)
+    val isNew = isChartNew(song, chartType, levelIndex)
     val floor = when {
         floors != null -> if (isNew) floors.b15Floor else floors.b35Floor
         else -> if (isNew) prober?.b15Floor ?: 0 else prober?.b35Floor ?: 0
@@ -147,6 +175,8 @@ class PlaylistRatingBaseline internal constructor(
     private val songsById: Map<Int, Song>,
     private val b35Base: Map<String, Int>,
     private val b15Base: Map<String, Int>,
+    private val b35Bonus: Map<String, Int>,
+    private val b15Bonus: Map<String, Int>,
     private val beforeB35Sum: Int,
     private val beforeB15Sum: Int,
     private val beforeB35Floor: Int,
@@ -180,17 +210,18 @@ class PlaylistRatingBaseline internal constructor(
             if (targetRating <= 0) continue
 
             val key = scoreKey(item.songId, item.chartType, item.levelIndex)
-            val working = if (isChartNew(song, item.chartType)) b15Working else b35Working
+            val working = if (isChartNew(song, item.chartType, item.levelIndex)) b15Working else b35Working
             val prev = working[key] ?: 0
             if (targetRating > prev) {
                 working[key] = targetRating
             }
         }
 
-        val afterB35 = b35Working.values.sortedDescending().take(35)
-        val afterB15 = b15Working.values.sortedDescending().take(15)
-        val afterB35Sum = afterB35.sum()
-        val afterB15Sum = afterB15.sum()
+        // 选曲/槽位按基础 Rating 排序，计入总分时再加上已选谱面的 AP/AP+ 单曲加成。
+        val afterB35 = b35Working.entries.sortedByDescending { it.value }.take(35)
+        val afterB15 = b15Working.entries.sortedByDescending { it.value }.take(15)
+        val afterB35Sum = afterB35.sumOf { it.value + (b35Bonus[it.key] ?: 0) }
+        val afterB15Sum = afterB15.sumOf { it.value + (b15Bonus[it.key] ?: 0) }
         val b35Gain = maxOf(0, afterB35Sum - beforeB35Sum)
         val b15Gain = maxOf(0, afterB15Sum - beforeB15Sum)
 
@@ -200,8 +231,8 @@ class PlaylistRatingBaseline internal constructor(
             b15Gain = b15Gain,
             beforeTotal = beforeB35Sum + beforeB15Sum,
             afterTotal = afterB35Sum + afterB15Sum,
-            afterB35Floor = if (afterB35.size >= 35) afterB35[34] else 0,
-            afterB15Floor = if (afterB15.size >= 15) afterB15[14] else 0,
+            afterB35Floor = if (afterB35.size >= 35) afterB35[34].value else 0,
+            afterB15Floor = if (afterB15.size >= 15) afterB15[14].value else 0,
         )
     }
 }
@@ -213,6 +244,8 @@ fun buildPlaylistRatingBaseline(
 ): PlaylistRatingBaseline {
     val b35Base = HashMap<String, Int>()
     val b15Base = HashMap<String, Int>()
+    val b35Bonus = HashMap<String, Int>()
+    val b15Bonus = HashMap<String, Int>()
 
     if (scores.isEmpty()) {
         if (prober != null) {
@@ -232,26 +265,31 @@ fun buildPlaylistRatingBaseline(
             if (rating <= 0) continue
 
             val key = scoreKey(score.songId, score.chartType, score.levelIndex)
-            val isNew = if (song != null) isChartNew(song, score.chartType) else score.isB15
-            val targetMap = if (isNew) b15Base else b35Base
-            val prev = targetMap[key] ?: 0
+            val isNew = if (song != null) isChartNew(song, score.chartType, score.levelIndex) else score.isB15
+            val targetBase = if (isNew) b15Base else b35Base
+            val targetBonus = if (isNew) b15Bonus else b35Bonus
+            val prev = targetBase[key] ?: 0
             if (rating > prev) {
-                targetMap[key] = rating
+                targetBase[key] = rating
+                val bonus = apRatingBonus(score.fc)
+                if (bonus > 0) targetBonus[key] = bonus else targetBonus.remove(key)
             }
         }
     }
 
-    val beforeB35 = b35Base.values.sortedDescending().take(35)
-    val beforeB15 = b15Base.values.sortedDescending().take(15)
+    val beforeB35 = b35Base.entries.sortedByDescending { it.value }.take(35)
+    val beforeB15 = b15Base.entries.sortedByDescending { it.value }.take(15)
 
     return PlaylistRatingBaseline(
         songsById = songsById,
         b35Base = b35Base,
         b15Base = b15Base,
-        beforeB35Sum = beforeB35.sum(),
-        beforeB15Sum = beforeB15.sum(),
-        beforeB35Floor = if (beforeB35.size >= 35) beforeB35[34] else 0,
-        beforeB15Floor = if (beforeB15.size >= 15) beforeB15[14] else 0,
+        b35Bonus = b35Bonus,
+        b15Bonus = b15Bonus,
+        beforeB35Sum = beforeB35.sumOf { it.value + (b35Bonus[it.key] ?: 0) },
+        beforeB15Sum = beforeB15.sumOf { it.value + (b15Bonus[it.key] ?: 0) },
+        beforeB35Floor = if (beforeB35.size >= 35) beforeB35[34].value else 0,
+        beforeB15Floor = if (beforeB15.size >= 15) beforeB15[14].value else 0,
     )
 }
 
@@ -301,27 +339,26 @@ fun computeB50(
     prober: ProberRow? = null,
 ): B50Summary {
     val order = compareByDescending<ScoreRow> { it.dxRating }.thenByDescending { it.achievements }
-    val flaggedB35 = scores.filter { it.isB35 && it.dxRating > 0 }.sortedWith(order).take(35)
-    val flaggedB15 = scores.filter { it.isB15 && it.dxRating > 0 }.sortedWith(order).take(15)
-
-    val b35 = if (flaggedB35.isNotEmpty()) {
-        flaggedB35
-    } else {
-        scores.filter { !isChartNew(songsById[it.songId], it.chartType) && it.dxRating > 0 }
-            .sortedWith(order)
-            .take(35)
-    }
-    val b15 = if (flaggedB15.isNotEmpty()) {
-        flaggedB15
-    } else {
-        scores.filter { isChartNew(songsById[it.songId], it.chartType) && it.dxRating > 0 }
-            .sortedWith(order)
-            .take(15)
+    // 以当前曲库的新曲规则实时分类，避免旧成绩里按历史规则写入的 isB15/isB35 标记过期。
+    // 曲库没有收录的谱面（如好友数据里本地缺失的新曲）才回退到接口标记。
+    fun belongsToB15(score: ScoreRow): Boolean {
+        val song = songsById[score.songId]
+        return if (song != null) {
+            isChartNew(song, score.chartType, score.levelIndex)
+        } else {
+            score.isB15
+        }
     }
 
-    val b35Sum = b35.sumOf { it.dxRating }.takeIf { it > 0 } ?: (prober?.b35Sum ?: 0)
-    val b15Sum = b15.sumOf { it.dxRating }.takeIf { it > 0 } ?: (prober?.b15Sum ?: 0)
-    val computedTotal = b35.sumOf { it.dxRating } + b15.sumOf { it.dxRating }
+    val b35 = scores.filter { it.dxRating > 0 && !belongsToB15(it) }.sortedWith(order).take(35)
+    val b15 = scores.filter { it.dxRating > 0 && belongsToB15(it) }.sortedWith(order).take(15)
+
+    // 选曲与地板按基础 dxRating；AP/AP+ 的 +1 仅结算在已入选谱面的单曲总分中。
+    val b35LocalSum = b35.sumOf { it.displayRating() }
+    val b15LocalSum = b15.sumOf { it.displayRating() }
+    val b35Sum = b35LocalSum.takeIf { it > 0 } ?: (prober?.b35Sum ?: 0)
+    val b15Sum = b15LocalSum.takeIf { it > 0 } ?: (prober?.b15Sum ?: 0)
+    val computedTotal = b35LocalSum + b15LocalSum
     val totalRating = if (computedTotal > 0) computedTotal else (prober?.rating ?: 0)
 
     return B50Summary(
@@ -332,15 +369,15 @@ fun computeB50(
         totalRating = totalRating,
         b35Floor = b35.lastOrNull()?.dxRating ?: (prober?.b35Floor ?: 0),
         b15Floor = b15.lastOrNull()?.dxRating ?: (prober?.b15Floor ?: 0),
-        b35Avg = if (b35.isNotEmpty()) b35.sumOf { it.dxRating }.toDouble() / b35.size else 0.0,
-        b15Avg = if (b15.isNotEmpty()) b15.sumOf { it.dxRating }.toDouble() / b15.size else 0.0,
+        b35Avg = if (b35.isNotEmpty()) b35LocalSum.toDouble() / b35.size else 0.0,
+        b15Avg = if (b15.isNotEmpty()) b15LocalSum.toDouble() / b15.size else 0.0,
     )
 }
 
-fun formatFcLabel(fc: String?): String? = when (fc?.lowercase()) {
-    "app" -> "AP+"
+fun formatFcLabel(fc: String?): String? = when (fc?.trim()?.lowercase()) {
+    "app", "ap+" -> "AP+"
     "ap" -> "AP"
-    "fcp" -> "FC+"
+    "fcp", "fc+" -> "FC+"
     "fc" -> "FC"
     else -> null
 }

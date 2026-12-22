@@ -10,7 +10,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,7 +29,6 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.HomeRepairService
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,7 +65,6 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.maimai.favpoc.AppViewModel
 import com.maimai.favpoc.ChartPreviewActivity
-import com.maimai.favpoc.data.InitState
 import com.maimai.favpoc.data.SETTING_FAVORITE_PLAYLIST
 import com.maimai.favpoc.data.SETTING_IGNORED_UPDATE_VERSION
 import com.maimai.favpoc.data.Song
@@ -110,8 +107,9 @@ fun MaiMateApp(viewModel: AppViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     CompositionLocalProvider(LocalSnackbarHostState provides snackbarHostState) {
-        if (!init.ready) {
-            LoadingScreen(init = init, onRetry = { repo.init() })
+        val initError = init.error
+        if (!init.ready && initError != null) {
+            InitErrorScreen(message = initError, onRetry = { repo.init() })
         } else {
             MainShell(viewModel)
         }
@@ -119,85 +117,40 @@ fun MaiMateApp(viewModel: AppViewModel) {
 }
 
 @Composable
-private fun LoadingScreen(init: InitState, onRetry: () -> Unit) {
+private fun InitErrorScreen(message: String, onRetry: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(SurfaceWhite)
-            .statusBarsPadding(),
+            .background(Surface2)
+            .statusBarsPadding()
+            .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            BrandMark()
-            Spacer(Modifier.height(18.dp))
             Text(
-                "mai搭子",
-                fontSize = 24.sp,
+                "数据初始化失败",
+                fontSize = 18.sp,
                 fontWeight = FontWeight.Black,
                 color = InkText,
-                letterSpacing = (-0.3).sp,
             )
-            Spacer(Modifier.height(2.dp))
-            Text("maimate", fontSize = 11.sp, color = Muted, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(26.dp))
-            if (init.error != null) {
-                Text(
-                    init.error,
-                    color = com.maimai.favpoc.ui.theme.Danger,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 36.dp),
-                )
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    "点击重试",
-                    color = Pink,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onRetry)
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
-                )
-            } else {
-                CircularProgressIndicator(
-                    color = Pink,
-                    strokeWidth = 2.5.dp,
-                    modifier = Modifier.size(22.dp),
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(init.message, color = Muted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-            }
-        }
-    }
-}
-
-@Composable
-private fun BrandMark() {
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color.White)
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        repeat(3) { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                repeat(3) { col ->
-                    val index = row * 3 + col
-                    val color = when {
-                        index == 0 || index == 5 -> Pink
-                        index == 2 || index == 7 -> com.maimai.favpoc.ui.theme.Violet.copy(alpha = 0.85f)
-                        else -> Surface2
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(12.dp)
-                            .clip(RoundedCornerShape(3.5.dp))
-                            .background(color),
-                    )
-                }
-            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                message,
+                color = Muted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "点击重试",
+                color = Pink,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onRetry)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            )
         }
     }
 }

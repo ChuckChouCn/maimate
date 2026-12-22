@@ -664,10 +664,11 @@ object B50ImageGenerator {
 
             // DS -> RA (+ optional PC:N) + DX Stars
             val dsLabel = chart?.ds?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) } ?: "?"
+            val singleRating = info.displayRating()
             val dsRaText = if (info.playCount > 0) {
-                "$dsLabel -> ${info.dxRating}  PC:${info.playCount}"
+                "$dsLabel -> $singleRating  PC:${info.playCount}"
             } else {
-                "$dsLabel -> ${info.dxRating}"
+                "$dsLabel -> $singleRating"
             }
             val dsPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = textColor
