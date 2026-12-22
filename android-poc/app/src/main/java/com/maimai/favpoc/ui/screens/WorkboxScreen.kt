@@ -59,6 +59,8 @@ private enum class ToolboxPage {
     RATING_CALC,
     RANDOM_SONG,
     FRIENDS,
+    CONFIG_GUIDE,
+    COLLECTIBLES,
 }
 
 private data class ToolboxItem(
@@ -78,6 +80,7 @@ fun WorkboxScreen(
     onOpenSong: (Song) -> Unit,
     onOpenSongChart: (Song, ChartType, Int, Double?) -> Unit,
     onOpenPlaylist: (String) -> Unit,
+    onConfigPreviewActiveChange: (Boolean) -> Unit = {},
 ) {
     var activeToolName by rememberSaveable { mutableStateOf<String?>(null) }
     val activeTool = activeToolName?.let { name ->
@@ -137,6 +140,15 @@ fun WorkboxScreen(
             },
             onClose = { activeToolName = null },
         )
+        ToolboxPage.CONFIG_GUIDE -> MaimaiConfigGuideTool(
+            songs = songs,
+            onPreviewActiveChange = onConfigPreviewActiveChange,
+            onBack = { activeToolName = null },
+        )
+        ToolboxPage.COLLECTIBLES -> CollectibleGalleryTool(
+            prober = prober,
+            onBack = { activeToolName = null },
+        )
         null -> ToolboxHub(
             onSelect = { activeToolName = it.name },
         )
@@ -166,6 +178,12 @@ private fun ToolboxHub(
             },
             ToolboxItem("搭子查分", ToolboxIconKind.FRIENDS) {
                 onSelect(ToolboxPage.FRIENDS)
+            },
+            ToolboxItem("配置大全", ToolboxIconKind.CONFIG_GUIDE) {
+                onSelect(ToolboxPage.CONFIG_GUIDE)
+            },
+            ToolboxItem("收藏品大全", ToolboxIconKind.COLLECTIBLES) {
+                onSelect(ToolboxPage.COLLECTIBLES)
             },
         )
     }
@@ -208,9 +226,10 @@ private fun ToolboxHub(
         }
 
         Spacer(Modifier.height(26.dp))
-        ToolIconRow(tools.take(3))
-        Spacer(Modifier.height(24.dp))
-        ToolIconRow(tools.drop(3))
+        tools.chunked(3).forEachIndexed { index, rowItems ->
+            if (index > 0) Spacer(Modifier.height(24.dp))
+            ToolIconRow(rowItems)
+        }
     }
 }
 
@@ -220,8 +239,6 @@ private fun ToolIconRow(items: List<ToolboxItem>) {
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top,
     ) {
-        // 两枚时在两侧补半格，和上一行三列保持同一套视觉网格。
-        if (items.size == 2) Spacer(Modifier.weight(0.5f))
         items.forEach { item ->
             ToolIconTile(
                 item = item,
@@ -229,7 +246,10 @@ private fun ToolIconRow(items: List<ToolboxItem>) {
                 modifier = Modifier.weight(1f),
             )
         }
-        if (items.size == 2) Spacer(Modifier.weight(0.5f))
+        // 不足三枚时补空格，保持固定的三列视觉网格。
+        repeat((3 - items.size).coerceAtLeast(0)) {
+            Spacer(Modifier.weight(1f))
+        }
     }
 }
 

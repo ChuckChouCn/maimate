@@ -233,6 +233,7 @@ private fun MainShell(viewModel: AppViewModel) {
 
     val stateHolder = rememberSaveableStateHolder()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    var drawerGesturesEnabled by remember { mutableStateOf(true) }
     val snackbarHost = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()
 
@@ -249,6 +250,7 @@ private fun MainShell(viewModel: AppViewModel) {
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        gesturesEnabled = drawerGesturesEnabled,
         drawerContent = {
             // Full-width drawer: ModalDrawerSheet caps its width at 360dp, so the
             // drawer body is hosted directly to let the profile header breathe.
@@ -446,6 +448,9 @@ private fun MainShell(viewModel: AppViewModel) {
                                     playlistFocusId = id
                                     playlistNavRequest++
                                     tab = TabKey.PLAYLISTS
+                                },
+                                onConfigPreviewActiveChange = { active ->
+                                    drawerGesturesEnabled = !active
                                 },
                             )
                         }

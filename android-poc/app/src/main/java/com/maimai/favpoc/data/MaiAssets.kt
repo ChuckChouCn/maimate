@@ -56,6 +56,14 @@ object MaiAssets {
 
     fun lxnsPlate(plateId: Int?): String? = plateId?.let { "$LXNS_ASSETS/plate/$it.png" }
 
+    fun lxnsFrame(frameId: Int?): String? = frameId?.let { "$LXNS_ASSETS/frame/$it.png" }
+
+    fun lxnsCollectible(kind: CollectibleKind, id: Int): String = when (kind) {
+        CollectibleKind.ICON -> "$LXNS_ASSETS/icon/$id.png"
+        CollectibleKind.PLATE -> "$LXNS_ASSETS/plate/$id.png"
+        CollectibleKind.FRAME -> "$LXNS_ASSETS/frame/$id.png"
+    }
+
     fun courseBadge(rank: Int?): String? {
         val value = rank ?: return null
         val id = value.coerceIn(0, 23)

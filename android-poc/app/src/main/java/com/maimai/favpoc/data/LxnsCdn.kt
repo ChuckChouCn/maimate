@@ -17,10 +17,10 @@ object LxnsCdn {
     const val FAST_HOST = "assets.lxns.net"
     const val ORIGIN_HOST = "assets2.lxns.net"
 
+    // 边框（frame）只在源站存在，快域名会返回 404，因此不做故障切换。
     private val IMAGE_PREFIXES = listOf(
         "/maimai/icon/",
         "/maimai/plate/",
-        "/maimai/frame/",
         "/maimai/jacket/",
     )
 

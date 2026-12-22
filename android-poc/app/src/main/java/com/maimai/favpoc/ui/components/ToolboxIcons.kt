@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.LocalOffer
@@ -24,9 +26,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.maimai.favpoc.ui.theme.Orange
 import com.maimai.favpoc.ui.theme.Pink
+import com.maimai.favpoc.ui.theme.PinkDeep
 import com.maimai.favpoc.ui.theme.Teal
 import com.maimai.favpoc.ui.theme.Violet
 import com.maimai.favpoc.ui.theme.Sky
+import com.maimai.favpoc.ui.theme.Sun
 
 enum class ToolboxIconKind {
     ALIAS_LOOKUP,
@@ -35,6 +39,8 @@ enum class ToolboxIconKind {
     RATING_CALC,
     RANDOM_SONG,
     FRIENDS,
+    CONFIG_GUIDE,
+    COLLECTIBLES,
 }
 
 private data class ToolboxIconSpec(
@@ -49,6 +55,8 @@ private fun iconSpec(kind: ToolboxIconKind): ToolboxIconSpec = when (kind) {
     ToolboxIconKind.RATING_CALC -> ToolboxIconSpec(Icons.Rounded.Calculate, Orange)
     ToolboxIconKind.RANDOM_SONG -> ToolboxIconSpec(Icons.Rounded.Casino, Sky)
     ToolboxIconKind.FRIENDS -> ToolboxIconSpec(Icons.Rounded.Group, Pink)
+    ToolboxIconKind.CONFIG_GUIDE -> ToolboxIconSpec(Icons.Rounded.AutoStories, PinkDeep)
+    ToolboxIconKind.COLLECTIBLES -> ToolboxIconSpec(Icons.Rounded.CollectionsBookmark, Sun)
 }
 
 /**

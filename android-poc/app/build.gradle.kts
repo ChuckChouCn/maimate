@@ -110,4 +110,5 @@ dependencies {
     implementation("org.bouncycastle:bcpkix-jdk15on:1.70")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
