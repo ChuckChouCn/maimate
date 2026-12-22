@@ -64,6 +64,18 @@ object MaiAssets {
         CollectibleKind.FRAME -> "$LXNS_ASSETS/frame/$id.png"
     }
 
+    private const val COLLECTION_PROXY = "https://chiffonmai.cloud/api/collection-assets"
+    private const val AWMC_COLLECTION_DOWNLOAD = "https://api.wmc.pub/api/collection/download"
+
+    /**
+     * 旅行伙伴立绘。落雪公开 CDN 不提供 chara/partner 路径，这里走社区收藏品缓存代理，
+     * 失败时由调用方回退到 AWMC 的 /api/collection/download/chara-{id}。
+     */
+    fun travelBuddy(id: Int?): String? =
+        id?.takeIf { it > 0 }?.let { "$COLLECTION_PROXY/chara/$it.png" }
+
+    fun travelBuddyFallback(id: Int): String = "$AWMC_COLLECTION_DOWNLOAD/chara-$id"
+
     fun courseBadge(rank: Int?): String? {
         val value = rank ?: return null
         val id = value.coerceIn(0, 23)

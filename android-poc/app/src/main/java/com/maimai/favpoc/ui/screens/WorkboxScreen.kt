@@ -61,6 +61,7 @@ private enum class ToolboxPage {
     FRIENDS,
     CONFIG_GUIDE,
     COLLECTIBLES,
+    CARD_STUDIO,
 }
 
 private data class ToolboxItem(
@@ -149,6 +150,10 @@ fun WorkboxScreen(
             prober = prober,
             onBack = { activeToolName = null },
         )
+        ToolboxPage.CARD_STUDIO -> CardStudioTool(
+            prober = prober,
+            onBack = { activeToolName = null },
+        )
         null -> ToolboxHub(
             onSelect = { activeToolName = it.name },
         )
@@ -184,6 +189,9 @@ private fun ToolboxHub(
             },
             ToolboxItem("收藏品大全", ToolboxIconKind.COLLECTIBLES) {
                 onSelect(ToolboxPage.COLLECTIBLES)
+            },
+            ToolboxItem("名片搭配", ToolboxIconKind.CARD_STUDIO) {
+                onSelect(ToolboxPage.CARD_STUDIO)
             },
         )
     }
