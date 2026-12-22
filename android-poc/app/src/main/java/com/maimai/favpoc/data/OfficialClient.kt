@@ -47,6 +47,7 @@ data class OfficialSyncSummary(
     val rating: Int,
     val lxnsTokenPresent: Boolean,
     val lxnsChanged: Int,
+    val lxnsSkipped: Int = 0,
     val lxnsProfileSynced: Boolean,
     val lxnsError: String?,
 )
@@ -387,7 +388,8 @@ object OfficialClient {
             if (playCount <= 0 && achievements <= 0.0) continue
 
             val chartType = if (musicId >= 10000) ChartType.DX else ChartType.SD
-            val chart = songById[baseId]?.chart(chartType, level)
+            // 官方记录可能仍保留已下架曲目的历史成绩，本地曲库无对应谱面时跳过。
+            val chart = songById[baseId]?.chart(chartType, level) ?: continue
             val key = scoreKey(baseId, chartType, level)
             byKey[key] = ScoreRow(
                 key = key,
@@ -395,7 +397,7 @@ object OfficialClient {
                 chartType = chartType,
                 levelIndex = level,
                 achievements = achievements,
-                dxRating = chart?.let { calcChartRating(it.ds, achievements) } ?: 0,
+                dxRating = calcChartRating(chart.ds, achievements),
                 dxScore = detail.optInt("deluxscoreMax", 0),
                 rate = getCoefficient(achievements).rank,
                 fc = COMBO_NAMES.getOrNull(detail.optInt("comboStatus", 0)),

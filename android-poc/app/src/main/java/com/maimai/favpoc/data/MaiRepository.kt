@@ -27,9 +27,10 @@ data class InitState(
 
 data class ActionResult(val ok: Boolean, val error: String? = null)
 
-/** 本机数据上传落雪的结果：成绩变化条数 + 名片收藏品是否同步成功。 */
+/** 本机数据上传落雪的结果：成绩变化条数、跳过条数 + 名片收藏品是否同步成功。 */
 data class LxnsUploadResult(
     val changed: Int,
+    val skipped: Int,
     val profileSynced: Boolean,
     val profileError: String?,
 )
@@ -235,6 +236,7 @@ class MaiRepository(context: Context) {
                     onProgress("正在导入曲库 ${index + 1} / ${songs.size}")
                 }
             }
+            pruneRemovedSongData(db, songs.mapTo(HashSet()) { it.id })
             putSettingBlocking(db, "seedVersion", SEED_VERSION)
             db.setTransactionSuccessful()
         } finally {
@@ -1003,11 +1005,14 @@ class MaiRepository(context: Context) {
 
             val token = lxnsToken?.trim().orEmpty()
             var changed = 0
+            var skipped = 0
             var profileSynced = false
             var uploadError: String? = null
             if (token.isNotEmpty()) {
                 try {
-                    changed = LxnsClient.uploadScores(token, official.scores)
+                    val upload = LxnsClient.uploadScores(token, official.scores, _songs.value)
+                    changed = upload.changed
+                    skipped = upload.skipped
                 } catch (e: Exception) {
                     uploadError = e.message ?: "落雪上传失败"
                 }
@@ -1031,6 +1036,7 @@ class MaiRepository(context: Context) {
                     rating = official.prober.rating,
                     lxnsTokenPresent = token.isNotEmpty(),
                     lxnsChanged = changed,
+                    lxnsSkipped = skipped,
                     lxnsProfileSynced = profileSynced,
                     lxnsError = uploadError,
                 ),
@@ -1049,7 +1055,7 @@ class MaiRepository(context: Context) {
             try {
                 val local = _scores.value
                 if (local.isEmpty()) throw IllegalStateException("本地没有成绩，请先在首页扫码同步")
-                val changed = LxnsClient.uploadScores(token, local)
+                val upload = LxnsClient.uploadScores(token, local, _songs.value)
 
                 var profileSynced = false
                 var profileError: String? = null
@@ -1068,7 +1074,8 @@ class MaiRepository(context: Context) {
 
                 Result.success(
                     LxnsUploadResult(
-                        changed = changed,
+                        changed = upload.changed,
+                        skipped = upload.skipped,
                         profileSynced = profileSynced,
                         profileError = profileError,
                     ),
@@ -1102,12 +1109,16 @@ class MaiRepository(context: Context) {
                 db.beginTransaction()
                 try {
                     updated.forEach { insertSong(db, it) }
+                    pruneRemovedSongData(db, updated.mapTo(HashSet()) { it.id })
                     putSettingBlocking(db, "catalogUpdatedAt", nowIso())
                     db.setTransactionSuccessful()
                 } finally {
                     db.endTransaction()
                 }
                 _songs.value = readSongs(db)
+                _slots.value = readSlots(db)
+                _playlistItems.value = readPlaylistItems(db)
+                _scores.value = readScores(db)
                 _settings.value = readSettings(db)
             }
             Result.success(updated.size)
@@ -1674,6 +1685,22 @@ class MaiRepository(context: Context) {
     // Insert helpers
     // ------------------------------------------------------------------
 
+    /** 曲库更新或内置种子替换后，清掉已下架曲目在歌单 / 收藏夹 / 成绩里的残留引用。 */
+    private fun pruneRemovedSongData(db: SQLiteDatabase, validSongIds: Set<Int>) {
+        listOf("slots", "playlist_items", "scores").forEach { table ->
+            val orphans = ArrayList<Int>()
+            db.rawQuery("SELECT DISTINCT song_id FROM $table", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val songId = cursor.getInt(0)
+                    if (songId !in validSongIds) orphans.add(songId)
+                }
+            }
+            orphans.forEach { songId ->
+                db.delete(table, "song_id = ?", arrayOf(songId.toString()))
+            }
+        }
+    }
+
     private fun insertSong(db: SQLiteDatabase, song: Song) {
         val charts = JSONObject()
             .put("sd", JSONArray(song.chartsOf(ChartType.SD).map { it.toJson() }))
@@ -1886,7 +1913,7 @@ class MaiRepository(context: Context) {
     companion object {
         const val SLOT_LIMIT = 30
         const val PLAYLIST_LIMIT = 30
-        const val SEED_VERSION = "2026-12-12-1295-chartver1"
+        const val SEED_VERSION = "2026-12-22-1309-circle1"
         const val MACHINE_PLAYLIST_NAME = "机台收藏"
         private const val MACHINE_PLAYLIST_COLOR = "#0D9488"
         private const val PREFS = "maimate_prefs"

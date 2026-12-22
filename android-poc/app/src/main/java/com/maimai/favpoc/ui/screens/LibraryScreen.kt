@@ -106,6 +106,7 @@ private val DS_PRESETS = listOf(
 )
 
 private val VERSION_ORDER = listOf(
+    "舞萌DX 2027",
     "舞萌DX 2026",
     "舞萌DX 2025",
     "舞萌DX 2024",

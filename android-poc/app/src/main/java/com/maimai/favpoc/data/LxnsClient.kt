@@ -12,6 +12,11 @@ data class LxnsScoresResult(
     val scores: List<ScoreRow>,
 )
 
+data class LxnsScoreUpload(
+    val changed: Int,
+    val skipped: Int,
+)
+
 /**
  * 落雪查分器（Lxns）单账号数据源。
  * 个人 API 密钥只用于读取/回传成绩；玩家名片、头像等资料以官方二维码同步为准。
@@ -90,13 +95,12 @@ object LxnsClient {
             val chartType = if (rawType == "dx") ChartType.DX else ChartType.SD
             val levelIndex = raw.optInt("level_index")
             val key = scoreKey(baseId, chartType, levelIndex)
-            val song = songById[baseId]
-            val chart = song?.chart(chartType, levelIndex)
+            // 已下架或本地曲库暂未收录的谱面不再计入本地成绩。
+            val song = songById[baseId] ?: continue
+            val chart = song.chart(chartType, levelIndex) ?: continue
             val achievements = raw.optDouble("achievements", 0.0)
             val rawRating = raw.optInt("dx_rating")
-            val dxRating = if (rawRating > 0) rawRating else chart?.let {
-                calcChartRating(it.ds, achievements)
-            } ?: 0
+            val dxRating = if (rawRating > 0) rawRating else calcChartRating(chart.ds, achievements)
 
             byKey[key] = ScoreRow(
                 key = key,
@@ -133,45 +137,81 @@ object LxnsClient {
 
     /**
      * 把官方全量成绩回传到落雪个人账号。
-     * 返回落雪实际记录的变化条数（没有变化时可能为 0）。
+     * 曲库中已下架（或本地没有对应谱面）的成绩会被跳过，避免落雪以
+     * `invalid score ... song not found` 拒绝整批上传；返回落雪实际变化条数与跳过条数。
      */
-    fun uploadScores(token: String, scores: List<ScoreRow>): Int {
+    fun uploadScores(token: String, scores: List<ScoreRow>, songs: List<Song>): LxnsScoreUpload {
         val cleaned = token.trim()
         if (cleaned.isEmpty()) throw IllegalArgumentException("请填写落雪个人 API 密钥")
 
-        val playable = scores
-            .filter { it.achievements > 0.0 && it.songId < 100000 }
-            .map { it.toLxnsJson() }
-        if (playable.isEmpty()) return 0
+        val songById = songs.associateBy { it.id }
+        val playable = scores.filter { it.achievements > 0.0 && it.songId < 100000 }
+        val uploadable = playable.filter { score ->
+            val song = songById[score.songId]
+            song != null && song.chart(score.chartType, score.levelIndex) != null
+        }
+        var skipped = playable.size - uploadable.size
+        if (uploadable.isEmpty()) return LxnsScoreUpload(changed = 0, skipped = skipped)
 
         var changed = 0
-        playable.chunked(200).forEach { chunk ->
-            val array = JSONArray()
-            chunk.forEach(array::put)
-            val payload = JSONObject().put("scores", array).toString()
-            val request = Request.Builder()
-                .url("$BASE/user/maimai/player/scores")
-                .header("User-Agent", UA)
-                .header("X-User-Token", cleaned)
-                .post(payload.toRequestBody("application/json".toMediaType()))
-                .build()
-            client.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
-                val json = try {
-                    JSONObject(text)
-                } catch (_: Exception) {
-                    JSONObject()
+        uploadable.chunked(200).forEach { chunk ->
+            val pending = chunk.toMutableList()
+            while (pending.isNotEmpty()) {
+                try {
+                    changed += postScoreChunk(cleaned, pending)
+                } catch (e: IllegalStateException) {
+                    // 本地曲库还没刷新到落雪最新版本时，服务端仍可能指出某条旧谱面不存在；
+                    // 移除该条后重试，而不是让整批回传失败。
+                    val badKey = parseInvalidScoreKey(e.message.orEmpty())
+                    val before = pending.size
+                    if (badKey == null || !pending.removeAll { it.lxnsErrorKey() == badKey }) throw e
+                    skipped += before - pending.size
+                    continue
                 }
-                if (!response.isSuccessful || !json.optBoolean("success")) {
-                    throw IllegalStateException(
-                        json.optString("message").ifBlank { "落雪成绩上传失败：HTTP ${response.code}" },
-                    )
-                }
-                changed += json.optJSONArray("data")?.length() ?: 0
+                break
             }
         }
-        return changed
+        return LxnsScoreUpload(changed = changed, skipped = skipped)
     }
+
+    private fun postScoreChunk(token: String, scores: List<ScoreRow>): Int {
+        val array = JSONArray()
+        scores.forEach { array.put(it.toLxnsJson()) }
+        val payload = JSONObject().put("scores", array).toString()
+        val request = Request.Builder()
+            .url("$BASE/user/maimai/player/scores")
+            .header("User-Agent", UA)
+            .header("X-User-Token", token)
+            .post(payload.toRequestBody("application/json".toMediaType()))
+            .build()
+        return client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            val json = try {
+                JSONObject(text)
+            } catch (_: Exception) {
+                JSONObject()
+            }
+            if (!response.isSuccessful || !json.optBoolean("success")) {
+                throw IllegalStateException(
+                    json.optString("message").ifBlank { "落雪成绩上传失败：HTTP ${response.code}" },
+                )
+            }
+            json.optJSONArray("data")?.length() ?: 0
+        }
+    }
+
+    private val INVALID_SCORE_REGEX =
+        Regex("""invalid score \(id:\s*(\d+),\s*type:\s*([A-Za-z0-9_]+),\s*level_index:\s*(\d+)\)""")
+
+    private fun parseInvalidScoreKey(message: String): String? {
+        val match = INVALID_SCORE_REGEX.find(message) ?: return null
+        val songId = (match.groupValues[1].toIntOrNull() ?: return null) % 10000
+        val type = if (match.groupValues[2].lowercase() == "dx") "dx" else "standard"
+        return "$songId:$type:${match.groupValues[3]}"
+    }
+
+    private fun ScoreRow.lxnsErrorKey(): String =
+        "$songId:${if (chartType == ChartType.DX) "dx" else "standard"}:$levelIndex"
 
     private fun ScoreRow.toLxnsJson(): JSONObject = JSONObject()
         .put("id", songId)
@@ -242,7 +282,7 @@ object LxnsClient {
         return ChartMeta(
             level = item.optString("level"),
             ds = item.optDouble("level_value"),
-            charter = item.optString("note_designer"),
+            charter = item.optString("note_designer").trim().ifBlank { "-" },
             notes = notes?.let {
                 listOf(
                     it.optInt("tap"),
@@ -353,7 +393,7 @@ object LxnsClient {
             val aliases = aliasMap[baseId] ?: old?.aliases ?: emptyList()
             val title = row.optString("title")
             val artist = row.optString("artist")
-            val genre = row.optString("genre")
+            val genre = normalizeGenre(row.optString("genre"))
             val version = songVersion
             val bpm = row.optInt("bpm")
             val sdCharts = parse("standard", ChartType.SD, sdFitArr)

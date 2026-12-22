@@ -556,6 +556,7 @@ fun ProfileSheetsHost(
                     val text = buildString {
                         append("已上传到落雪云端：")
                         append(if (result.changed > 0) "${result.changed} 条成绩有变化" else "成绩没有新变化")
+                        if (result.skipped > 0) append("（跳过 ${result.skipped} 条已下架谱面）")
                         when {
                             result.profileError != null -> append(" · 名片同步失败：${result.profileError}")
                             result.profileSynced -> append(" · 头像 / 姓名框 / 背景已同步")
@@ -589,6 +590,7 @@ fun ProfileSheetsHost(
                         summary.lxnsError != null -> " · 落雪上传失败：${summary.lxnsError}"
                         else -> buildString {
                             append(" · 已上传落雪云端（${summary.lxnsChanged} 条变化")
+                            if (summary.lxnsSkipped > 0) append("，跳过 ${summary.lxnsSkipped} 条已下架谱面")
                             if (summary.lxnsProfileSynced) append("，头像、姓名框与背景已同步")
                             append("）")
                         }

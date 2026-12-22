@@ -119,8 +119,8 @@ fun defaultChart(song: Song): ChartOption? {
 fun normalizeTitle(raw: String): String = if (raw == "　") raw else raw.trim()
 
 /**
- * 落雪曲库的 version 是细分版本号（如 25005、25506），而 versions 列表只有
- * 20 个基础版本（10000、11000、…、25500）。这里把细分版本号归入所属基础版本，
+ * 落雪曲库的 version 是细分版本号（如 25005、25506），而 versions 列表只给出
+ * 基础版本（10000、11000、…、26000）。这里把细分版本号归入所属基础版本，
  * 并统一成国服版本名称，避免筛选面板出现上百个数字版本、每个版本只对应几首歌。
  */
 private val VERSION_BASE_NAMES = listOf(
@@ -144,6 +144,7 @@ private val VERSION_BASE_NAMES = listOf(
     24000 to "舞萌DX 2024",
     25000 to "舞萌DX 2025",
     25500 to "舞萌DX 2026",
+    26000 to "舞萌DX 2027",
 )
 
 /** 旧版内置曲库（DivingFish）使用日服版本名，统一换算成国服叫法。 */
@@ -171,6 +172,7 @@ private val LEGACY_VERSION_TITLES = mapOf(
     "maimai でらっくす BUDDiES PLUS" to "舞萌DX 2024",
     "maimai でらっくす PRiSM" to "舞萌DX 2025",
     "maimai でらっくす PRiSM PLUS" to "舞萌DX 2026",
+    "maimai でらっくす CiRCLE" to "舞萌DX 2027",
     // 落雪接口的旧版标题（部分没有 maimai 前缀）。
     "GreeN" to "GreeN",
     "GreeN PLUS" to "GreeN PLUS",
@@ -190,7 +192,25 @@ private val LEGACY_VERSION_TITLES = mapOf(
     "舞萌DX 2024" to "舞萌DX 2024",
     "舞萌DX 2025" to "舞萌DX 2025",
     "舞萌DX 2026" to "舞萌DX 2026",
+    "舞萌DX 2027" to "舞萌DX 2027",
 )
+
+/** 落雪曲库接口返回的是日服分类名，统一换算成 App 内使用的国服叫法。 */
+private val GENRE_ALIASES = mapOf(
+    "maimai" to "舞萌",
+    "POPSアニメ" to "流行&动漫",
+    "niconicoボーカロイド" to "niconico & VOCALOID",
+    "niconico＆VOCALOID™" to "niconico & VOCALOID",
+    "東方Project" to "东方Project",
+    "ゲームバラエティ" to "其他游戏",
+    "オンゲキCHUNITHM" to "音击&中二节奏",
+    "音击/中二节奏" to "音击&中二节奏",
+)
+
+fun normalizeGenre(raw: String): String {
+    val value = raw.trim()
+    return GENRE_ALIASES[value] ?: value
+}
 
 fun normalizeVersion(raw: String): String {
     val value = raw.trim()
