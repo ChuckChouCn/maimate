@@ -34,8 +34,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -52,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -61,13 +65,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.maimai.favpoc.data.CollectibleAvailability
+import com.maimai.favpoc.data.CollectibleAvailabilityFilter
 import com.maimai.favpoc.data.CollectibleCatalog
+import com.maimai.favpoc.data.CollectibleEntityType
 import com.maimai.favpoc.data.CollectibleItem
 import com.maimai.favpoc.data.CollectibleKind
 import com.maimai.favpoc.data.CollectibleSort
+import com.maimai.favpoc.data.CollectibleSource
+import com.maimai.favpoc.data.CollectibleSourceBook
+import com.maimai.favpoc.data.CollectibleSourceRef
+import com.maimai.favpoc.data.CollectibleSourceStore
 import com.maimai.favpoc.data.CollectibleStore
 import com.maimai.favpoc.data.MaiAssets
 import com.maimai.favpoc.data.ProberRow
+import com.maimai.favpoc.data.SourceArea
+import com.maimai.favpoc.data.SourcePartner
 import com.maimai.favpoc.ui.components.EmptyState
 import com.maimai.favpoc.ui.components.MaiCard
 import com.maimai.favpoc.ui.components.MaiChip
@@ -76,9 +89,14 @@ import com.maimai.favpoc.ui.components.MaiIconButton
 import com.maimai.favpoc.ui.components.MaiSearchBar
 import com.maimai.favpoc.ui.components.MaiSheet
 import com.maimai.favpoc.ui.components.formatDate
+import com.maimai.favpoc.ui.theme.AmberBg
+import com.maimai.favpoc.ui.theme.AmberText
+import com.maimai.favpoc.ui.theme.Danger
 import com.maimai.favpoc.ui.theme.InkText
+import com.maimai.favpoc.ui.theme.Lime
 import com.maimai.favpoc.ui.theme.Line
 import com.maimai.favpoc.ui.theme.Muted
+import com.maimai.favpoc.ui.theme.Orange
 import com.maimai.favpoc.ui.theme.Pink
 import com.maimai.favpoc.ui.theme.PinkDeep
 import com.maimai.favpoc.ui.theme.SubText
@@ -97,16 +115,25 @@ fun CollectibleGalleryTool(
     val scope = rememberCoroutineScope()
 
     var catalog by remember { mutableStateOf<CollectibleCatalog?>(null) }
+    var sourceBook by remember { mutableStateOf<CollectibleSourceBook?>(null) }
     var kindName by rememberSaveable { mutableStateOf(CollectibleKind.ICON.name) }
     var query by rememberSaveable { mutableStateOf("") }
     var genre by rememberSaveable { mutableStateOf("") }
     var sortName by rememberSaveable { mutableStateOf(CollectibleSort.ID.name) }
+    var availabilityFilterName by rememberSaveable {
+        mutableStateOf(CollectibleAvailabilityFilter.ALL.name)
+    }
     var selectedId by rememberSaveable { mutableStateOf<Int?>(null) }
+    var entityRef by remember { mutableStateOf<CollectibleSourceRef?>(null) }
     var genreSheetOpen by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        catalog = withContext(Dispatchers.IO) { CollectibleStore.load(appContext) }
+        val loaded = withContext(Dispatchers.IO) {
+            CollectibleStore.load(appContext) to CollectibleSourceStore.load(appContext)
+        }
+        catalog = loaded.first
+        sourceBook = loaded.second
     }
 
     fun refreshCatalog() {
@@ -140,15 +167,29 @@ fun CollectibleGalleryTool(
 
     val kind = CollectibleKind.entries.firstOrNull { it.name == kindName } ?: CollectibleKind.ICON
     val sort = CollectibleSort.entries.firstOrNull { it.name == sortName } ?: CollectibleSort.ID
+    val availabilityFilter = CollectibleAvailabilityFilter.entries
+        .firstOrNull { it.name == availabilityFilterName } ?: CollectibleAvailabilityFilter.ALL
     val currentCatalog = catalog
-    val results = remember(currentCatalog, kind, query, genre, sort) {
+    val currentSources = sourceBook
+    val baseResults = remember(currentCatalog, kind, query, genre, sort) {
         currentCatalog?.search(kind, query, genre, sort).orEmpty()
+    }
+    val results = remember(baseResults, currentSources, kind, availabilityFilter) {
+        val book = currentSources
+        if (book == null) {
+            if (availabilityFilter == CollectibleAvailabilityFilter.ALL) baseResults else emptyList()
+        } else {
+            book.filter(baseResults, kind, availabilityFilter)
+        }
     }
     val genres = remember(currentCatalog, kind) {
         currentCatalog?.genres(kind).orEmpty()
     }
     val selectedItem = remember(currentCatalog, kind, selectedId) {
         selectedId?.let { id -> currentCatalog?.items(kind)?.firstOrNull { it.id == id } }
+    }
+    val selectedSource = remember(selectedItem, currentSources, kind) {
+        selectedItem?.let { currentSources?.sourceFor(kind, it.id) }
     }
     val ownedId = when (kind) {
         CollectibleKind.ICON -> prober?.iconId
@@ -157,7 +198,7 @@ fun CollectibleGalleryTool(
     }
     val gridState = rememberLazyGridState()
 
-    LaunchedEffect(kind, query, genre, sort, currentCatalog) {
+    LaunchedEffect(kind, query, genre, sort, availabilityFilter, currentCatalog) {
         if (gridState.firstVisibleItemIndex > 0) gridState.scrollToItem(0)
     }
 
@@ -243,8 +284,24 @@ fun CollectibleGalleryTool(
                                 kindName = entry.name
                                 genre = ""
                                 selectedId = null
+                                entityRef = null
                             }
                         },
+                    )
+                }
+            }
+            Spacer(Modifier.height(9.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                CollectibleAvailabilityFilter.entries.forEach { entry ->
+                    MaiChip(
+                        text = entry.label,
+                        active = availabilityFilter == entry,
+                        onClick = { availabilityFilterName = entry.name },
                     )
                 }
             }
@@ -274,7 +331,9 @@ fun CollectibleGalleryTool(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    if (query.isNotBlank() || genre.isNotBlank()) {
+                    if (query.isNotBlank() || genre.isNotBlank() ||
+                        availabilityFilter != CollectibleAvailabilityFilter.ALL
+                    ) {
                         "找到 ${results.size} 个"
                     } else {
                         "共 ${currentCatalog?.items(kind)?.size ?: 0} 个"
@@ -351,6 +410,7 @@ fun CollectibleGalleryTool(
                             onClick = {
                                 query = ""
                                 genre = ""
+                                availabilityFilterName = CollectibleAvailabilityFilter.ALL.name
                             },
                             modifier = Modifier.width(170.dp),
                         )
@@ -373,7 +433,11 @@ fun CollectibleGalleryTool(
                         item = item,
                         kind = kind,
                         isOwned = ownedId != null && ownedId == item.id,
-                        onClick = { selectedId = item.id },
+                        status = currentSources?.sourceFor(kind, item.id)?.status,
+                        onClick = {
+                            entityRef = null
+                            selectedId = item.id
+                        },
                     )
                 }
             }
@@ -394,12 +458,28 @@ fun CollectibleGalleryTool(
         )
     }
 
-    if (selectedItem != null) {
+    val activeEntityRef = entityRef
+    if (selectedItem != null && activeEntityRef == null) {
         CollectibleDetailSheet(
             item = selectedItem,
             kind = kind,
             isOwned = ownedId != null && ownedId == selectedItem.id,
-            onDismiss = { selectedId = null },
+            source = selectedSource,
+            sources = currentSources,
+            onEntityClick = { entityRef = it },
+            onDismiss = {
+                entityRef = null
+                selectedId = null
+            },
+        )
+    }
+
+    if (activeEntityRef != null && currentSources != null) {
+        EntityDetailSheet(
+            ref = activeEntityRef,
+            book = currentSources,
+            onRefClick = { entityRef = it },
+            onDismiss = { entityRef = null },
         )
     }
 }
@@ -447,11 +527,12 @@ private fun CollectibleCard(
     item: CollectibleItem,
     kind: CollectibleKind,
     isOwned: Boolean,
+    status: CollectibleAvailability?,
     onClick: () -> Unit,
 ) {
     when (kind) {
-        CollectibleKind.ICON -> IconCard(item, isOwned, onClick)
-        CollectibleKind.PLATE, CollectibleKind.FRAME -> WideCard(item, kind, isOwned, onClick)
+        CollectibleKind.ICON -> IconCard(item, isOwned, status, onClick)
+        CollectibleKind.PLATE, CollectibleKind.FRAME -> WideCard(item, kind, isOwned, status, onClick)
     }
 }
 
@@ -459,6 +540,7 @@ private fun CollectibleCard(
 private fun IconCard(
     item: CollectibleItem,
     isOwned: Boolean,
+    status: CollectibleAvailability?,
     onClick: () -> Unit,
 ) {
     MaiCard(
@@ -476,6 +558,17 @@ private fun IconCard(
                 url = MaiAssets.lxnsCollectible(CollectibleKind.ICON, item.id),
                 modifier = Modifier.fillMaxSize(),
             )
+            if (status == CollectibleAvailability.AVAILABLE ||
+                status == CollectibleAvailability.LIMITED ||
+                status == CollectibleAvailability.NEVER_IN_CN
+            ) {
+                AvailabilityBadge(
+                    status = status,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(5.dp),
+                )
+            }
             if (isOwned) {
                 OwnedBadge(
                     modifier = Modifier
@@ -510,6 +603,7 @@ private fun WideCard(
     item: CollectibleItem,
     kind: CollectibleKind,
     isOwned: Boolean,
+    status: CollectibleAvailability?,
     onClick: () -> Unit,
 ) {
     val ratio = when (kind) {
@@ -532,6 +626,17 @@ private fun WideCard(
                 url = MaiAssets.lxnsCollectible(kind, item.id),
                 modifier = Modifier.fillMaxSize(),
             )
+            if (status == CollectibleAvailability.AVAILABLE ||
+                status == CollectibleAvailability.LIMITED ||
+                status == CollectibleAvailability.NEVER_IN_CN
+            ) {
+                AvailabilityBadge(
+                    status = status,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp),
+                )
+            }
             if (isOwned) {
                 OwnedBadge(
                     modifier = Modifier
@@ -592,6 +697,36 @@ private fun OwnedBadge(modifier: Modifier = Modifier) {
             fontWeight = FontWeight.Black,
         )
     }
+}
+
+@Composable
+private fun AvailabilityBadge(
+    status: CollectibleAvailability,
+    modifier: Modifier = Modifier,
+) {
+    val colors = availabilityColors(status)
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(colors.second)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(
+            status.shortLabel,
+            color = colors.first,
+            fontSize = 8.5.sp,
+            fontWeight = FontWeight.Black,
+        )
+    }
+}
+
+/** Returns background to foreground colors for an availability status. */
+private fun availabilityColors(status: CollectibleAvailability): Pair<Color, Color> = when (status) {
+    CollectibleAvailability.AVAILABLE -> Color(0xFFDCFCE7) to Color(0xFF15803D)
+    CollectibleAvailability.LIMITED -> Color(0xFFFFEDD5) to Color(0xFFC2410C)
+    CollectibleAvailability.ENDED -> Color(0xFFE2E8F0) to Color(0xFF475569)
+    CollectibleAvailability.NEVER_IN_CN -> Color(0xFFFEE2E2) to Color(0xFFB91C1C)
+    CollectibleAvailability.UNKNOWN -> Color(0xFFF1F5F9) to Color(0xFF64748B)
 }
 
 @Composable
@@ -702,6 +837,9 @@ private fun CollectibleDetailSheet(
     item: CollectibleItem,
     kind: CollectibleKind,
     isOwned: Boolean,
+    source: CollectibleSource?,
+    sources: CollectibleSourceBook?,
+    onEntityClick: (CollectibleSourceRef) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -763,6 +901,11 @@ private fun CollectibleDetailSheet(
                 DetailTag(item.genreLabel)
                 if (item.releaseDate.isNotBlank()) DetailTag("实装 ${item.releaseDate}")
             }
+            Spacer(Modifier.height(12.dp))
+            AvailabilityStatusCard(
+                status = source?.status ?: CollectibleAvailability.UNKNOWN,
+                endDate = source?.endDate.orEmpty(),
+            )
             if (item.description.isNotBlank()) {
                 Spacer(Modifier.height(16.dp))
                 Text(
@@ -780,6 +923,26 @@ private fun CollectibleDetailSheet(
                     fontWeight = FontWeight.Medium,
                     lineHeight = 19.sp,
                 )
+            }
+            if (source != null && source.refs.isNotEmpty() && sources != null) {
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "相关区域 / 伙伴（点击查看详情）",
+                    color = SubText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.6.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    source.refs.forEach { ref ->
+                        SourceRefRow(
+                            ref = ref,
+                            book = sources,
+                            onClick = { onEntityClick(ref) },
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(18.dp))
             MaiGhostButton(
@@ -810,6 +973,455 @@ private fun DetailTag(
             color = if (highlight) PinkDeep else SubText,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.ExtraBold,
+        )
+    }
+}
+
+
+@Composable
+private fun AvailabilityStatusCard(
+    status: CollectibleAvailability,
+    endDate: String = "",
+    detail: String = "",
+    modifier: Modifier = Modifier,
+) {
+    val (foreground, background) = availabilityColors(status)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(background)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(foreground),
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                status.label,
+                color = foreground,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Black,
+            )
+            if (status == CollectibleAvailability.LIMITED && endDate.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "至 $endDate",
+                    color = foreground,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        val hint = detail.ifBlank { availabilityDetail(status, endDate) }
+        if (hint.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                hint,
+                color = foreground.copy(alpha = 0.9f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 16.sp,
+            )
+        }
+    }
+}
+
+private fun availabilityDetail(status: CollectibleAvailability, endDate: String): String = when (status) {
+    CollectibleAvailability.AVAILABLE -> "来源区域当前在国服开放中"
+    CollectibleAvailability.LIMITED -> if (endDate.isNotBlank()) "限时开放至 $endDate" else "限时开放，请留意截止时间"
+    CollectibleAvailability.ENDED -> "来源区域已结束，当前不在国服开放列表"
+    CollectibleAvailability.NEVER_IN_CN -> "来源区域从未在国服实装"
+    CollectibleAvailability.UNKNOWN -> "暂时无法确认当前是否可获取"
+}
+
+@Composable
+private fun SourceRefRow(
+    ref: CollectibleSourceRef,
+    book: CollectibleSourceBook,
+    onClick: () -> Unit,
+) {
+    when (ref.type) {
+        CollectibleEntityType.AREA -> {
+            val area = book.area(ref.id)
+            if (area == null) {
+                EntityLinkRow(
+                    icon = Icons.Rounded.Place,
+                    typeLabel = "区域",
+                    name = ref.id,
+                    subtitle = "暂无区域资料",
+                    status = CollectibleAvailability.UNKNOWN,
+                    onClick = null,
+                )
+            } else {
+                EntityLinkRow(
+                    icon = Icons.Rounded.Place,
+                    typeLabel = "区域",
+                    name = area.displayName,
+                    subtitle = areaSubtitle(area),
+                    status = area.status,
+                    onClick = onClick,
+                )
+            }
+        }
+
+        CollectibleEntityType.PARTNER -> {
+            val partner = book.partner(ref.id) ?: book.partnerByName(ref.id)
+            if (partner == null) {
+                EntityLinkRow(
+                    icon = Icons.Rounded.Person,
+                    typeLabel = "伙伴",
+                    name = ref.id,
+                    subtitle = "暂无伙伴资料",
+                    status = CollectibleAvailability.UNKNOWN,
+                    onClick = null,
+                )
+            } else {
+                EntityLinkRow(
+                    icon = Icons.Rounded.Person,
+                    typeLabel = "伙伴",
+                    name = partner.name,
+                    subtitle = partnerSubtitle(partner, book),
+                    status = partner.status,
+                    onClick = onClick,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EntityLinkRow(
+    icon: ImageVector,
+    typeLabel: String,
+    name: String,
+    subtitle: String,
+    status: CollectibleAvailability,
+    onClick: (() -> Unit)?,
+) {
+    val (foreground, background) = availabilityColors(status)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Surface2)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(Pink.copy(alpha = 0.10f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = PinkDeep,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        Spacer(Modifier.width(9.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                "$typeLabel · $name",
+                color = InkText,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    subtitle,
+                    color = Muted,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(background)
+                .padding(horizontal = 7.dp, vertical = 3.dp),
+        ) {
+            Text(
+                status.shortLabel,
+                color = foreground,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Black,
+            )
+        }
+        if (onClick != null) {
+            Spacer(Modifier.width(2.dp))
+            Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = Muted,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+    }
+}
+
+private fun periodText(area: SourceArea): String = when {
+    area.openStart.isNotBlank() && area.openEnd.isNotBlank() -> "${area.openStart} ~ ${area.openEnd}"
+    area.openStart.isNotBlank() -> "${area.openStart} 起"
+    else -> ""
+}
+
+private fun areaSubtitle(area: SourceArea): String {
+    val parts = ArrayList<String>()
+    if (area.secondaryName.isNotBlank()) parts.add("日服：${area.secondaryName}")
+    if (area.status == CollectibleAvailability.LIMITED && area.openEnd.isNotBlank()) {
+        parts.add("至 ${area.openEnd}")
+    } else if (parts.isEmpty() && area.group.isNotBlank()) {
+        parts.add(area.group)
+    }
+    return parts.joinToString(" · ")
+}
+
+private fun partnerSubtitle(partner: SourcePartner, book: CollectibleSourceBook): String {
+    val names = partner.areaIds.mapNotNull { book.area(it)?.displayName }
+    return when {
+        names.isEmpty() -> partner.note.ifBlank { "暂无来源区域信息" }
+        names.size <= 2 -> "来源：${names.joinToString("、")}"
+        else -> "来源：${names.take(2).joinToString("、")} 等 ${names.size} 个区域"
+    }
+}
+
+private fun areaStatusDetail(area: SourceArea): String {
+    val period = periodText(area)
+    return when (area.status) {
+        CollectibleAvailability.AVAILABLE ->
+            listOf("国服当前开放", period).filter { it.isNotBlank() }.joinToString(" · ")
+        CollectibleAvailability.LIMITED ->
+            listOf("国服限时开放", period).filter { it.isNotBlank() }.joinToString(" · ")
+        CollectibleAvailability.ENDED ->
+            "国服当前不在开放列表（曾经实装或对应日服区域已结束）"
+        CollectibleAvailability.NEVER_IN_CN -> "国服从未实装该区域"
+        CollectibleAvailability.UNKNOWN ->
+            area.note.ifBlank { "暂时无法确认国服当前是否开放" }
+    }
+}
+
+private fun partnerStatusDetail(partner: SourcePartner): String = when (partner.status) {
+    CollectibleAvailability.AVAILABLE -> "当前可通过关联区域获取该伙伴"
+    CollectibleAvailability.LIMITED -> "当前可获取，但关联区域为限时开放"
+    CollectibleAvailability.ENDED -> "关联区域已结束，当前不在国服开放列表"
+    CollectibleAvailability.NEVER_IN_CN -> "关联区域从未在国服实装"
+    CollectibleAvailability.UNKNOWN ->
+        partner.note.ifBlank { "暂时无法确认当前是否可获取" }
+}
+
+@Composable
+private fun EntityDetailSheet(
+    ref: CollectibleSourceRef,
+    book: CollectibleSourceBook,
+    onRefClick: (CollectibleSourceRef) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val title = when (ref.type) {
+        CollectibleEntityType.AREA -> "区域详情"
+        CollectibleEntityType.PARTNER -> "伙伴详情"
+    }
+    MaiSheet(onDismiss = onDismiss, title = title) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 8.dp),
+        ) {
+            when (ref.type) {
+                CollectibleEntityType.AREA -> {
+                    val area = book.area(ref.id)
+                    if (area == null) {
+                        Text("未找到该区域的资料", color = Muted, fontSize = 12.5.sp)
+                    } else {
+                        AreaDetailContent(area, book, onRefClick)
+                    }
+                }
+
+                CollectibleEntityType.PARTNER -> {
+                    val partner = book.partner(ref.id) ?: book.partnerByName(ref.id)
+                    if (partner == null) {
+                        Text("未找到该伙伴的资料", color = Muted, fontSize = 12.5.sp)
+                    } else {
+                        PartnerDetailContent(partner, book, onRefClick)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AreaDetailContent(
+    area: SourceArea,
+    book: CollectibleSourceBook,
+    onRefClick: (CollectibleSourceRef) -> Unit,
+) {
+    Text(
+        area.displayName,
+        color = InkText,
+        fontSize = 18.sp,
+        fontWeight = FontWeight.Black,
+        lineHeight = 24.sp,
+    )
+    if (area.secondaryName.isNotBlank()) {
+        Spacer(Modifier.height(3.dp))
+        Text(
+            "日服名称 · ${area.secondaryName}",
+            color = Muted,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+    Spacer(Modifier.height(10.dp))
+    AvailabilityStatusCard(
+        status = area.status,
+        endDate = area.openEnd,
+        detail = areaStatusDetail(area),
+    )
+    val tags = ArrayList<String>()
+    if (periodText(area).isNotBlank()) tags.add("开放 ${periodText(area)}")
+    if (area.group.isNotBlank()) tags.add(area.group)
+    if (tags.isNotEmpty()) {
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            tags.forEach { DetailTag(it) }
+        }
+    }
+    val showAreaNote = area.note.isNotBlank() && when (area.status) {
+        CollectibleAvailability.UNKNOWN -> area.note != areaStatusDetail(area)
+        CollectibleAvailability.NEVER_IN_CN -> true
+        else -> false
+    }
+    if (showAreaNote) {
+        Spacer(Modifier.height(10.dp))
+        Text(
+            area.note,
+            color = SubText,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            lineHeight = 17.sp,
+        )
+    }
+    if (area.partners.isNotEmpty()) {
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "产出伙伴（${area.partners.size}）",
+            color = SubText,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.6.sp,
+        )
+        Spacer(Modifier.height(6.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            area.partners.forEach { partnerName ->
+                val partner = book.partnerByName(partnerName)
+                EntityLinkRow(
+                    icon = Icons.Rounded.Person,
+                    typeLabel = "伙伴",
+                    name = partner?.name ?: partnerName,
+                    subtitle = partner?.let { partnerSubtitle(it, book) } ?: "暂无伙伴资料",
+                    status = partner?.status ?: CollectibleAvailability.UNKNOWN,
+                    onClick = partner?.let {
+                        { onRefClick(CollectibleSourceRef(CollectibleEntityType.PARTNER, it.id)) }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PartnerDetailContent(
+    partner: SourcePartner,
+    book: CollectibleSourceBook,
+    onRefClick: (CollectibleSourceRef) -> Unit,
+) {
+    Text(
+        partner.name,
+        color = InkText,
+        fontSize = 18.sp,
+        fontWeight = FontWeight.Black,
+        lineHeight = 24.sp,
+    )
+    Spacer(Modifier.height(10.dp))
+    AvailabilityStatusCard(
+        status = partner.status,
+        detail = partnerStatusDetail(partner),
+    )
+    if (partner.note.isNotBlank() && partner.note != partnerStatusDetail(partner)) {
+        Spacer(Modifier.height(10.dp))
+        Text(
+            partner.note,
+            color = SubText,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            lineHeight = 17.sp,
+        )
+    }
+    if (partner.areaIds.isNotEmpty()) {
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "关联区域（${partner.areaIds.size}）",
+            color = SubText,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.6.sp,
+        )
+        Spacer(Modifier.height(6.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            partner.areaIds.forEach { areaId ->
+                val area = book.area(areaId)
+                if (area != null) {
+                    EntityLinkRow(
+                        icon = Icons.Rounded.Place,
+                        typeLabel = "区域",
+                        name = area.displayName,
+                        subtitle = areaSubtitle(area),
+                        status = area.status,
+                        onClick = {
+                            onRefClick(CollectibleSourceRef(CollectibleEntityType.AREA, area.id))
+                        },
+                    )
+                } else {
+                    EntityLinkRow(
+                        icon = Icons.Rounded.Place,
+                        typeLabel = "区域",
+                        name = areaId,
+                        subtitle = "暂无区域资料",
+                        status = CollectibleAvailability.UNKNOWN,
+                        onClick = null,
+                    )
+                }
+            }
+        }
+    } else {
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "暂无关联区域信息",
+            color = Muted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
         )
     }
 }
