@@ -58,6 +58,8 @@ import com.maimai.favpoc.data.ProberRow
 import com.maimai.favpoc.data.ScoreRow
 import com.maimai.favpoc.data.Song
 import com.maimai.favpoc.data.chartOptions
+import com.maimai.favpoc.data.matchesCharter
+import com.maimai.favpoc.data.matchesMetaQuery
 import com.maimai.favpoc.data.scoreKey
 import com.maimai.favpoc.data.shortVersionLabel
 import com.maimai.favpoc.ui.components.EmptyState
@@ -179,6 +181,10 @@ fun LibraryScreen(
     val sortMode = LibrarySort.valueOf(sortName)
     val scoreMap = remember(scores) { scores.associateBy { it.key } }
 
+    val totalEntryCount = remember(songs) {
+        songs.sumOf { song -> ChartType.entries.count { song.chartsOf(it).isNotEmpty() } }
+    }
+
     val availableVersions = remember(songs) {
         val raw = songs.flatMap { it.chartVersions() }.filter { it.isNotBlank() }.distinct()
         val rank = VERSION_ORDER.withIndex().associate { it.value to it.index }
@@ -220,18 +226,12 @@ fun LibraryScreen(
         onlyUnachieved = false
     }
 
-    fun matchingCharts(song: Song): List<ChartOption> {
-        val typed = when (typeFilter) {
-            TypeFilter.ALL -> chartOptions(song)
-            TypeFilter.SD -> chartOptions(song).filter { it.type == ChartType.SD }
-            TypeFilter.DX -> chartOptions(song).filter { it.type == ChartType.DX }
-        }
-        var result = if (minDs == null && maxDs == null) {
-            typed
-        } else {
+    fun matchingCharts(song: Song, type: ChartType): List<ChartOption> {
+        var result = chartOptions(song).filter { it.type == type }
+        if (minDs != null || maxDs != null) {
             val lo = minDs ?: 0.0
             val hi = maxDs ?: 99.0
-            typed.filter { it.ds in (lo - 0.001)..(hi + 0.001) }
+            result = result.filter { it.ds in (lo - 0.001)..(hi + 0.001) }
         }
         if (selectedVersions.isNotEmpty()) {
             val versionSet = selectedVersions.toSet()
@@ -258,29 +258,34 @@ fun LibraryScreen(
     ) {
         val q = query.trim().lowercase()
         val genreSet = selectedGenres.toSet()
+        val types = when (typeFilter) {
+            TypeFilter.ALL -> listOf(ChartType.SD, ChartType.DX)
+            TypeFilter.SD -> listOf(ChartType.SD)
+            TypeFilter.DX -> listOf(ChartType.DX)
+        }
 
         val matched = ArrayList<LibraryEntry>()
         for (song in songs) {
-            if (q.isNotEmpty() &&
-                !(song.searchText.contains(q) ||
-                    song.title.lowercase().contains(q) ||
-                    song.id.toString() == q)
-            ) {
-                continue
-            }
             if (genreSet.isNotEmpty() && song.genre !in genreSet) continue
+            val matchesSongMeta = song.matchesMetaQuery(q)
 
-            val candidates = matchingCharts(song)
-            if (candidates.isEmpty()) continue
+            for (type in types) {
+                if (song.chartsOf(type).isEmpty()) continue
+                val candidates = matchingCharts(song, type)
+                if (candidates.isEmpty()) continue
 
-            if (onlyUnachieved) {
-                val allDone = candidates.all { option ->
-                    val score = scoreMap[scoreKey(song.id, option.type, option.levelIndex)]
-                    score != null && score.achievements >= 100.5
+                val matchesCharter = candidates.any { matchesCharter(it.charter, q) }
+                if (!matchesSongMeta && !matchesCharter) continue
+
+                if (onlyUnachieved) {
+                    val allDone = candidates.all { option ->
+                        val score = scoreMap[scoreKey(song.id, option.type, option.levelIndex)]
+                        score != null && score.achievements >= 100.5
+                    }
+                    if (allDone) continue
                 }
-                if (allDone) continue
+                matched.add(LibraryEntry(song, type, candidates))
             }
-            matched.add(LibraryEntry(song, candidates))
         }
 
         fun sortDs(entry: LibraryEntry): Double =
@@ -291,33 +296,62 @@ fun LibraryScreen(
 
         when (sortMode) {
             LibrarySort.DS -> {
-                val cmp = compareBy<LibraryEntry> { sortDs(it) }.thenBy { it.song.id }
-                if (sortDesc) matched.sortedWith(compareByDescending<LibraryEntry> { sortDs(it) }.thenBy { it.song.id })
-                else matched.sortedWith(cmp)
+                if (sortDesc) {
+                    matched.sortedWith(
+                        compareByDescending<LibraryEntry> { sortDs(it) }
+                            .thenBy { it.song.id }
+                            .thenBy { it.chartType },
+                    )
+                } else {
+                    matched.sortedWith(
+                        compareBy<LibraryEntry> { sortDs(it) }
+                            .thenBy { it.song.id }
+                            .thenBy { it.chartType },
+                    )
+                }
             }
             LibrarySort.FIT_DS -> {
-                val cmp = compareBy<LibraryEntry> { sortFitDs(it) }.thenBy { it.song.id }
-                if (sortDesc) matched.sortedWith(compareByDescending<LibraryEntry> { sortFitDs(it) }.thenBy { it.song.id })
-                else matched.sortedWith(cmp)
+                if (sortDesc) {
+                    matched.sortedWith(
+                        compareByDescending<LibraryEntry> { sortFitDs(it) }
+                            .thenBy { it.song.id }
+                            .thenBy { it.chartType },
+                    )
+                } else {
+                    matched.sortedWith(
+                        compareBy<LibraryEntry> { sortFitDs(it) }
+                            .thenBy { it.song.id }
+                            .thenBy { it.chartType },
+                    )
+                }
             }
             LibrarySort.TITLE -> {
-                val cmp = compareBy<LibraryEntry>({ it.song.title.lowercase() }, { it.song.id })
+                val cmp = compareBy<LibraryEntry>({ it.song.title.lowercase() }, { it.song.id }, { it.chartType })
                 if (sortDesc) matched.sortedWith(cmp.reversed()) else matched.sortedWith(cmp)
             }
             LibrarySort.ID -> {
-                if (sortDesc) matched.sortedByDescending { it.song.id } else matched.sortedBy { it.song.id }
+                if (sortDesc) {
+                    matched.sortedWith(compareByDescending<LibraryEntry> { it.song.id }.thenBy { it.chartType })
+                } else {
+                    matched.sortedWith(compareBy<LibraryEntry> { it.song.id }.thenBy { it.chartType })
+                }
             }
             LibrarySort.BPM -> {
-                if (sortDesc) matched.sortedWith(compareByDescending<LibraryEntry> { it.song.bpm }.thenBy { it.song.id })
-                else matched.sortedWith(compareBy<LibraryEntry> { it.song.bpm }.thenBy { it.song.id })
+                if (sortDesc) {
+                    matched.sortedWith(
+                        compareByDescending<LibraryEntry> { it.song.bpm }
+                            .thenBy { it.song.id }
+                            .thenBy { it.chartType },
+                    )
+                } else {
+                    matched.sortedWith(
+                        compareBy<LibraryEntry> { it.song.bpm }
+                            .thenBy { it.song.id }
+                            .thenBy { it.chartType },
+                    )
+                }
             }
         }
-    }
-
-    val chartTypeArg = when (typeFilter) {
-        TypeFilter.ALL -> null
-        TypeFilter.SD -> ChartType.SD
-        TypeFilter.DX -> ChartType.DX
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -417,7 +451,7 @@ fun LibraryScreen(
             MaiSearchBar(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "搜索 ${songs.size} 首 · 歌名 / 别名 / ID",
+                placeholder = "搜索歌名，别名，谱师",
                 trailing = {
                     Row(
                         modifier = Modifier
@@ -462,7 +496,7 @@ fun LibraryScreen(
                 }
             }
 
-            if (filtered.size != songs.size || activeFilterCount > 0) {
+            if (filtered.size != totalEntryCount || activeFilterCount > 0 || query.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -530,14 +564,11 @@ fun LibraryScreen(
                     .background(SurfaceWhite),
                 contentPadding = PaddingValues(vertical = 4.dp),
             ) {
-                items(filtered, key = { it.song.id }) { entry ->
+                items(filtered, key = { "${it.song.id}_${it.chartType.name}" }) { entry ->
                     LibraryRow(
                         song = entry.song,
-                        matchedTypes = entry.charts.mapTo(LinkedHashSet()) { it.type },
-                        typeFilter = chartTypeArg,
-                        onClick = {
-                            onOpenSong(entry.song, entry.charts.map { it.type }.distinct().singleOrNull())
-                        },
+                        chartType = entry.chartType,
+                        onClick = { onOpenSong(entry.song, entry.chartType) },
                     )
                     Box(
                         modifier = Modifier
@@ -596,36 +627,22 @@ fun LibraryScreen(
     }
 }
 
-private data class LibraryEntry(val song: Song, val charts: List<ChartOption>)
+private data class LibraryEntry(
+    val song: Song,
+    val chartType: ChartType,
+    val charts: List<ChartOption>,
+)
 
 @Composable
 private fun LibraryRow(
     song: Song,
-    matchedTypes: Set<ChartType>,
-    typeFilter: ChartType?,
+    chartType: ChartType,
     onClick: () -> Unit,
 ) {
-    val baseTypes = when (typeFilter) {
-        ChartType.SD -> listOf(ChartType.SD)
-        ChartType.DX -> listOf(ChartType.DX)
-        null -> listOf(ChartType.SD, ChartType.DX)
-    }
-    // 版本筛选命中哪个谱面，就只展示哪个谱面；标准谱和 DX 谱不混在同一个版本下。
-    val shownTypes = baseTypes.filter { it in matchedTypes && song.chartsOf(it).isNotEmpty() }
-        .ifEmpty { baseTypes.filter { song.chartsOf(it).isNotEmpty() } }
-    val shownVersions = shownTypes
-        .map { it to song.chartVersion(it) }
-        .filter { it.second.isNotBlank() }
-    val distinctVersions = shownVersions.map { it.second }.distinct()
-    val versionLabel = when {
-        distinctVersions.isEmpty() -> ""
-        distinctVersions.size == 1 -> shortVersionLabel(distinctVersions.first())
-        else -> shownVersions.joinToString(" / ") { (type, version) ->
-            "${if (type == ChartType.DX) "DX" else "标准"} ${shortVersionLabel(version)}"
-        }
-    }
-    val hasNewChartInType = shownTypes.any { song.chartsOf(it).isNotEmpty() && hasNewChart(song, it) }
-    val summaryTypeFilter = shownTypes.singleOrNull()
+    val version = song.chartVersion(chartType)
+    val versionLabel = if (version.isNotBlank()) shortVersionLabel(version) else ""
+    val hasNewChartInType = hasNewChart(song, chartType)
+    val summaryTypeFilter = chartType
     Row(
         modifier = Modifier
             .fillMaxWidth()

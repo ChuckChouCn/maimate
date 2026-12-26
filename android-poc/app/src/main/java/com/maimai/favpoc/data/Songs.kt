@@ -361,11 +361,26 @@ fun slotChartText(type: ChartType, index: Int, ds: Double, level: String): Strin
 
 fun maxChartDs(song: Song): Double = song.charts.values.flatten().maxOfOrNull { it.ds } ?: 0.0
 
+/** 判断谱师名是否匹配小写关键词（跳过空值与占位符 "-"）。 */
+fun matchesCharter(charter: String, queryLower: String): Boolean =
+    queryLower.isNotEmpty() &&
+        charter.isNotBlank() &&
+        charter != "-" &&
+        charter.lowercase().contains(queryLower)
+
+/** 判断曲目元数据（歌名、歌手、ID、分类、版本、别名）是否匹配小写关键词。 */
+fun Song.matchesMetaQuery(queryLower: String): Boolean =
+    queryLower.isEmpty() ||
+        searchText.contains(queryLower) ||
+        title.lowercase().contains(queryLower) ||
+        id.toString() == queryLower
+
 fun searchSongs(songs: List<Song>, query: String): List<Song> {
     val q = query.trim().lowercase()
     if (q.isEmpty()) return songs
-    return songs.filter {
-        it.searchText.contains(q) || it.title.lowercase().contains(q) || it.id.toString() == q
+    return songs.filter { song ->
+        song.matchesMetaQuery(q) ||
+            song.charts.values.any { list -> list.any { matchesCharter(it.charter, q) } }
     }
 }
 

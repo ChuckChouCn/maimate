@@ -95,6 +95,8 @@ import com.maimai.favpoc.data.formatFcLabel
 import com.maimai.favpoc.data.formatRating
 import com.maimai.favpoc.data.hasNewChart
 import com.maimai.favpoc.data.hasOldChart
+import com.maimai.favpoc.data.matchesCharter
+import com.maimai.favpoc.data.matchesMetaQuery
 import com.maimai.favpoc.data.getCoefficient
 import com.maimai.favpoc.data.isChartNew
 import com.maimai.favpoc.data.newId
@@ -1365,6 +1367,8 @@ private fun ImaginaryScoreRowCard(
     }
 }
 
+private data class ImaginaryPickerEntry(val song: Song, val chartType: ChartType)
+
 @Composable
 private fun ImaginarySongPickerSheet(
     songs: List<Song>,
@@ -1379,30 +1383,38 @@ private fun ImaginarySongPickerSheet(
 ) {
     var query by remember { mutableStateOf("") }
     var poolFilter by remember { mutableStateOf(initialPoolFilter) }
-    var selectedSong by remember { mutableStateOf<Song?>(null) }
+    var selectedEntry by remember { mutableStateOf<ImaginaryPickerEntry?>(null) }
+    val selectedSong = selectedEntry?.song
 
     var selectedFc by remember { mutableStateOf<String?>(null) }
-    val selection = rememberChartSelection(selectedSong, initialTarget = 100.5)
-    var achInput by remember(selectedSong?.id) { mutableStateOf("100.5") }
+    val selection = rememberChartSelection(
+        song = selectedSong,
+        initialTarget = 100.5,
+        typeFilter = selectedEntry?.chartType,
+    )
+    var achInput by remember(selectedEntry) { mutableStateOf("100.5") }
 
     val existingKeySet = remember(existingEntries) { existingEntries.map { it.key() }.toSet() }
-    val filteredSongs = remember(songs, query, poolFilter) {
+    val filteredEntries = remember(songs, query, poolFilter) {
         val q = query.trim().lowercase()
-        songs.asSequence()
-            .filter { song ->
+        val out = ArrayList<ImaginaryPickerEntry>()
+        for (song in songs) {
+            val metaMatch = song.matchesMetaQuery(q)
+            for (type in ChartType.entries) {
+                val charts = song.chartsOf(type)
+                if (charts.isEmpty()) continue
                 val matchesPool = when (poolFilter) {
                     PickerPoolFilter.ALL -> true
-                    PickerPoolFilter.OLD ->
-                        hasOldChart(song, ChartType.SD) || hasOldChart(song, ChartType.DX)
-                    PickerPoolFilter.NEW ->
-                        hasNewChart(song, ChartType.DX) || hasNewChart(song, ChartType.SD)
+                    PickerPoolFilter.OLD -> hasOldChart(song, type)
+                    PickerPoolFilter.NEW -> hasNewChart(song, type)
                 }
-                if (!matchesPool) return@filter false
-                if (q.isEmpty()) return@filter true
-                song.searchText.contains(q) || song.title.lowercase().contains(q) || song.id.toString() == q
+                if (!matchesPool) continue
+                if (!metaMatch && charts.none { matchesCharter(it.charter, q) }) continue
+                out.add(ImaginaryPickerEntry(song, type))
+                if (out.size >= 80) return@remember out
             }
-            .take(80)
-            .toList()
+        }
+        out
     }
 
     MaiSheet(onDismiss = onDismiss, fullHeight = true) {
@@ -1428,7 +1440,7 @@ private fun ImaginarySongPickerSheet(
             MaiSearchBar(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "搜索歌名 / 别名 / ID",
+                placeholder = "搜索歌名，别名，谱师",
                 containerColor = Surface2,
             )
             Spacer(Modifier.height(8.dp))
@@ -1443,13 +1455,14 @@ private fun ImaginarySongPickerSheet(
             }
             Spacer(Modifier.height(8.dp))
             LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                items(filteredSongs, key = { it.id }) { song ->
+                items(filteredEntries, key = { "${it.song.id}_${it.chartType.name}" }) { entry ->
+                    val song = entry.song
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
-                                selectedSong = song
+                                selectedEntry = entry
                                 achInput = "100.5"
                                 selectedFc = null
                             }
@@ -1475,7 +1488,11 @@ private fun ImaginarySongPickerSheet(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Spacer(Modifier.height(4.dp))
-                            SongChartSummaryRow(song = song, compact = true)
+                            SongChartSummaryRow(
+                                song = song,
+                                compact = true,
+                                typeFilter = entry.chartType,
+                            )
                         }
                     }
                 }
@@ -1499,7 +1516,7 @@ private fun ImaginarySongPickerSheet(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "返回",
                     modifier = Modifier.size(34.dp),
-                    onClick = { selectedSong = null },
+                    onClick = { selectedEntry = null },
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -1556,7 +1573,7 @@ private fun ImaginarySongPickerSheet(
                 MaiGhostButton(
                     text = "换首歌",
                     modifier = Modifier.weight(1f),
-                    onClick = { selectedSong = null },
+                    onClick = { selectedEntry = null },
                 )
                 MaiPrimaryButton(
                     text = when {

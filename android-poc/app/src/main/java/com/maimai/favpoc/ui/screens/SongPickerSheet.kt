@@ -41,9 +41,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.maimai.favpoc.data.ChartType
 import com.maimai.favpoc.data.MaiRepository
 import com.maimai.favpoc.data.ScoreRow
 import com.maimai.favpoc.data.Song
+import com.maimai.favpoc.data.matchesCharter
+import com.maimai.favpoc.data.matchesMetaQuery
 import com.maimai.favpoc.ui.components.Jacket
 import com.maimai.favpoc.ui.components.MaiGhostButton
 import com.maimai.favpoc.ui.components.MaiIconButton
@@ -58,6 +61,8 @@ import com.maimai.favpoc.ui.theme.SubText
 import com.maimai.favpoc.ui.theme.Surface2
 import com.maimai.favpoc.ui.theme.Teal
 import kotlinx.coroutines.launch
+
+private data class PickerEntry(val song: Song, val chartType: ChartType)
 
 sealed interface PickerMode {
     data object Slot : PickerMode
@@ -76,11 +81,17 @@ fun SongPickerSheet(
     onDismiss: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    var selectedSong by remember { mutableStateOf<Song?>(null) }
+    var selectedEntry by remember { mutableStateOf<PickerEntry?>(null) }
+    val selectedSong = selectedEntry?.song
     val settings by repo.settings.collectAsStateWithLifecycle()
     val preferred = selectedSong?.let { chartPreference(settings, it.id) }
     val preferredTarget = selectedSong?.let { targetPreference(settings, it.id) } ?: 100.5
-    val selection = rememberChartSelection(selectedSong, preferred, preferredTarget)
+    val selection = rememberChartSelection(
+        song = selectedSong,
+        initial = preferred,
+        initialTarget = preferredTarget,
+        typeFilter = selectedEntry?.chartType,
+    )
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -91,22 +102,22 @@ fun SongPickerSheet(
     }
     val results = remember(songs, query) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) {
-            songs.take(80)
-        } else {
-            songs.asSequence()
-                .filter {
-                    it.searchText.contains(q) ||
-                        it.title.lowercase().contains(q) ||
-                        it.id.toString() == q
-                }
-                .take(80)
-                .toList()
+        val out = ArrayList<PickerEntry>()
+        for (song in songs) {
+            val metaMatch = song.matchesMetaQuery(q)
+            for (type in ChartType.entries) {
+                val charts = song.chartsOf(type)
+                if (charts.isEmpty()) continue
+                if (!metaMatch && charts.none { matchesCharter(it.charter, q) }) continue
+                out.add(PickerEntry(song, type))
+                if (out.size >= 80) return@remember out
+            }
         }
+        out
     }
 
     BackHandler {
-        if (selectedSong != null) selectedSong = null else onDismiss()
+        if (selectedEntry != null) selectedEntry = null else onDismiss()
     }
 
     fun showToast(message: String) {
@@ -173,7 +184,7 @@ fun SongPickerSheet(
                     Text(
                         when (mode) {
                             PickerMode.Slot -> "收藏夹 $slotCount/30"
-                            is PickerMode.Playlist -> "歌单 $playlistCount/30 · 搜索歌名 / 别名 / ID"
+                            is PickerMode.Playlist -> "歌单 $playlistCount/30"
                         },
                         color = Muted,
                         fontSize = 11.sp,
@@ -191,7 +202,7 @@ fun SongPickerSheet(
             MaiSearchBar(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "歌名 / 别名 / ID",
+                placeholder = "搜索歌名，别名，谱师",
                 containerColor = Surface2,
             )
             if (full) {
@@ -220,13 +231,14 @@ fun SongPickerSheet(
                 }
             } else {
                 LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    items(results, key = { it.id }) { song ->
+                    items(results, key = { "${it.song.id}_${it.chartType.name}" }) { entry ->
+                        val song = entry.song
                         val alreadyIn = song.id in existingSongIds
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(15.dp))
-                                .clickable { selectedSong = song }
+                                .clickable { selectedEntry = entry }
                                 .padding(horizontal = 8.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -263,7 +275,11 @@ fun SongPickerSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Spacer(Modifier.height(4.dp))
-                                SongChartSummaryRow(song = song, compact = true)
+                                SongChartSummaryRow(
+                                    song = song,
+                                    compact = true,
+                                    typeFilter = entry.chartType,
+                                )
                             }
                         }
                     }
@@ -276,7 +292,7 @@ fun SongPickerSheet(
                     icon = Icons.Rounded.ArrowBack,
                     contentDescription = "返回",
                     modifier = Modifier.size(36.dp),
-                    onClick = { selectedSong = null },
+                    onClick = { selectedEntry = null },
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -334,7 +350,7 @@ fun SongPickerSheet(
                 MaiGhostButton(
                     text = "取消",
                     modifier = Modifier.weight(1f),
-                    onClick = { selectedSong = null },
+                    onClick = { selectedEntry = null },
                 )
                 MaiPrimaryButton(
                     text = "确认添加",
